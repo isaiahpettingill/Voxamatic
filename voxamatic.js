@@ -28,6 +28,15 @@ export function load_game(data) {
         throw takeFromExternrefTable0(ret[0]);
     }
 }
+
+/**
+ * @param {string} text
+ */
+export function load_source(text) {
+    const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    wasm.load_source(ptr0, len0);
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
@@ -334,6 +343,10 @@ function __wbg_get_imports() {
         __wbg_compileShader_54c3771819e6caba: function(arg0, arg1) {
             arg0.compileShader(arg1);
         },
+        __wbg_compileVx_ce390bb4dd43d72f: function() { return handleError(function (arg0, arg1, arg2, arg3) {
+            const ret = compileVx(getStringFromWasm0(arg0, arg1), getStringFromWasm0(arg2, arg3));
+            return ret;
+        }, arguments); },
         __wbg_compressedTexSubImage2D_8706ea3fb9e0180c: function(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {
             arg0.compressedTexSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8);
         },
@@ -618,6 +631,9 @@ function __wbg_get_imports() {
         __wbg_document_3b5c3071b43e97ee: function(arg0) {
             const ret = arg0.document;
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+        },
+        __wbg_downloadSource_70479390151fe42a: function(arg0, arg1) {
+            downloadSource(getStringFromWasm0(arg0, arg1));
         },
         __wbg_downloadVx_b5bc55344980da64: function(arg0, arg1) {
             downloadVx(getArrayU8FromWasm0(arg0, arg1));
@@ -2468,7 +2484,7 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 3822, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 3851, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h42ac43c3cc1699a8);
             return ret;
         },
@@ -2479,7 +2495,7 @@ function __wbg_get_imports() {
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 665, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h1c45fb15ba69783d_7);
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h1c45fb15ba69783d_8);
             return ret;
         },
         __wbindgen_generic_0000000000000005: function(arg0, arg1) {
@@ -2562,8 +2578,8 @@ function wasm_bindgen__convert__closures_____invoke__h1c45fb15ba69783d(arg0, arg
     wasm.wasm_bindgen__convert__closures_____invoke__h1c45fb15ba69783d(arg0, arg1, arg2);
 }
 
-function wasm_bindgen__convert__closures_____invoke__h1c45fb15ba69783d_7(arg0, arg1, arg2) {
-    wasm.wasm_bindgen__convert__closures_____invoke__h1c45fb15ba69783d_7(arg0, arg1, arg2);
+function wasm_bindgen__convert__closures_____invoke__h1c45fb15ba69783d_8(arg0, arg1, arg2) {
+    wasm.wasm_bindgen__convert__closures_____invoke__h1c45fb15ba69783d_8(arg0, arg1, arg2);
 }
 
 function wasm_bindgen__convert__closures_____invoke__h42ac43c3cc1699a8(arg0, arg1, arg2) {
@@ -3044,7 +3060,7 @@ async function __wbg_init_once(module_or_path) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = new URL('voxamatic_bg.wasm?v=07ad11a6dfe870c6', import.meta.url);
+        module_or_path = new URL('voxamatic_bg.wasm?v=519cb214b0341568', import.meta.url);
     }
     const imports = __wbg_get_imports();
 
