@@ -1,0 +1,64 @@
+#![no_std]
+#[link(wasm_import_module = "env")]
+extern "C" {
+    fn vox(op: i32, a: i32, b: i32, c: i32, d: i32, e: i32) -> i32;
+}
+pub const UP: i32 = 1;
+pub const LEFT: i32 = 2;
+pub const DOWN: i32 = 4;
+pub const RIGHT: i32 = 8;
+pub const X: i32 = 16;
+pub const Y: i32 = 32;
+pub const A: i32 = 64;
+pub const B: i32 = 128;
+pub const L1: i32 = 256;
+pub const R1: i32 = 512;
+pub const START: i32 = 1024;
+pub const SELECT: i32 = 2048;
+pub fn held() -> i32 {
+    unsafe { vox(0, 0, 0, 0, 0, 0) }
+}
+pub fn pressed() -> i32 {
+    unsafe { vox(1, 0, 0, 0, 0, 0) }
+}
+pub fn ticks() -> i32 {
+    unsafe { vox(2, 0, 0, 0, 0, 0) }
+}
+pub fn asset(id: i32) -> i32 {
+    unsafe { vox(3, id, 0, 0, 0, 0) - 1 }
+}
+pub fn pos(id: i32, axis: i32) -> i32 {
+    unsafe { vox(4, id, axis, 0, 0, 0) }
+}
+pub fn velocity(id: i32, x: i32, y: i32, z: i32) -> i32 {
+    unsafe { vox(5, id, x, y, z, 0) }
+}
+pub fn kick(id: i32, x: i32, y: i32, z: i32) -> i32 {
+    unsafe { vox(5, id, x, y, z, 1) }
+}
+pub fn spawn(model: i32, x: i32, y: i32, z: i32, dynamic: i32) -> i32 {
+    unsafe { vox(6, model, x, y, z, dynamic) }
+}
+pub fn despawn(id: i32) -> i32 {
+    unsafe { vox(7, id, 0, 0, 0, 0) }
+}
+pub fn strike(id: i32, x: i32, y: i32, z: i32, radius: i32) -> i32 {
+    unsafe { vox(8, id, x, y, z, radius) }
+}
+pub fn camera(x: i32, y: i32, z: i32) {
+    unsafe {
+        vox(9, x, y, z, 0, 0);
+    }
+}
+pub fn contact(id: i32, other: i32) -> i32 {
+    unsafe { vox(10, id, other, 0, 0, 0) }
+}
+pub fn random_int() -> i32 {
+    unsafe { vox(11, 0, 0, 0, 0, 0) }
+}
+pub fn speed(id: i32, axis: i32) -> i32 {
+    unsafe { vox(12, id, axis, 0, 0, 0) }
+}
+pub fn next_id(after: i32) -> i32 {
+    unsafe { vox(13, after, 0, 0, 0, 0) }
+}
