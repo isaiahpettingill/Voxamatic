@@ -30,4 +30,5 @@ if (typeof process !== "undefined" && process.versions?.node) {
     try { self.postMessage({bytes:await compile(data)}); }
     catch (e) { self.postMessage({error:e.message}); }
   };
+  self.postMessage({ready:true});
 }

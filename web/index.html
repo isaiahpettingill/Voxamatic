@@ -30,9 +30,11 @@ window.compileVx=(source,sdk)=>new Promise((resolve,reject)=>{
     clearTimeout(timer);worker.terminate();
     if(error)reject(error);else resolve(bytes);
   }
-  worker.onmessage=({data})=>finish(data.bytes,data.error);
+  worker.onmessage=({data})=>{
+    if(data.ready) worker.postMessage({source,sdk});
+    else finish(data.bytes,data.error);
+  };
   worker.onerror=e=>finish(null,e.message||"Could not load compiler");
-  worker.postMessage({source,sdk});
 });
 window.downloadVx=bytes=>download(bytes,"game.vxgame","application/zip");
 window.downloadSource=text=>download(text,"main.ts","text/plain");
