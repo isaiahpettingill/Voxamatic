@@ -15,6 +15,7 @@ with sync_playwright() as pw:
     try:
         page.goto(f"http://127.0.0.1:{server.server_port}")
         page.wait_for_selector("canvas[data-ready]", timeout=45000)
+        page.locator("canvas").focus()
         page.keyboard.press("F8", delay=50)
         page.wait_for_selector('canvas[data-playing="true"]', timeout=15000)
         page.keyboard.down("d")
@@ -26,5 +27,6 @@ with sync_playwright() as pw:
         assert not errors, errors
     finally:
         if not page.is_closed():
+            print(page.locator("header").inner_text(), errors)
             page.screenshot(path="target/studio.png",timeout=5000)
         browser.close()

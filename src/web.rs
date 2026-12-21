@@ -55,13 +55,28 @@ impl eframe::App for Studio {
 }
 #[wasm_bindgen]
 pub async fn launch(canvas: web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
+    let mut options = eframe::WebOptions {
+        depth_buffer: 24,
+        ..Default::default()
+    };
+    if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        // WebGL2 adapters may provide fewer attachments than wgpu's default of eight.
+        setup.device_descriptor = std::sync::Arc::new(|adapter| {
+            let limits = adapter.limits();
+            wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits {
+                    max_color_attachments: 1,
+                    max_texture_dimension_2d: limits.max_texture_dimension_2d.min(8192),
+                    ..wgpu::Limits::downlevel_webgl2_defaults()
+                },
+                ..Default::default()
+            }
+        });
+    }
     eframe::WebRunner::new()
         .start(
             canvas,
-            eframe::WebOptions {
-                depth_buffer: 24,
-                ..Default::default()
-            },
+            options,
             Box::new(|cc| {
                 crate::gpu::setup(cc.wgpu_render_state.as_ref().unwrap());
                 Ok(Box::new(Studio::from_scene(Scene::sample())?))
