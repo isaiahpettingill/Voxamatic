@@ -89,7 +89,7 @@ impl Project {
             path.starts_with(self.root.canonicalize()?)
                 && matches!(
                     path.extension().and_then(|s| s.to_str()),
-                    Some("c" | "h" | "cpp" | "rs" | "txt" | "wat")
+                    Some("c" | "h" | "cpp" | "rs" | "ts" | "txt" | "wat")
                 ),
             "Expected source file in project"
         );
@@ -106,7 +106,13 @@ impl Project {
         }
         Ok(())
     }
-    pub fn create(root: &Path, rust: bool) -> Result<Self> {
+    pub fn create(root: &Path, language: &str) -> Result<Self> {
+        let source = match language {
+            "as" | "assemblyscript" => "main.ts",
+            "c" => "main.c",
+            "rust" => "src/lib.rs",
+            _ => anyhow::bail!("Choose assemblyscript, c or rust"),
+        };
         fs::create_dir_all(root)?;
         ensure!(
             fs::read_dir(root)?.next().is_none(),
@@ -116,7 +122,7 @@ impl Project {
             root: root.into(),
             models: "models".into(),
             wasm: "game.wasm".into(),
-            source: Some(if rust { "src/lib.rs" } else { "main.c" }.into()),
+            source: Some(source.into()),
             meta: Metadata::default(),
         };
         let mut scene = Scene::sample();
@@ -126,7 +132,15 @@ impl Project {
             .to_string_lossy()
             .into_owned();
         p.save(&scene)?;
-        if rust {
+        if source == "main.ts" {
+            fs::write(root.join(source), include_str!("../examples/pier.ts"))?;
+            fs::write(root.join("vox.ts"), include_str!("../sdk/vox.ts"))?;
+            fs::write(
+                root.join("game.wasm"),
+                include_bytes!("../examples/starter.wasm"),
+            )?;
+            fs::write(root.join("Makefile"), "build:\n\tvoxamatic build .\n")?;
+        } else if language == "rust" {
             fs::create_dir_all(root.join("src"))?;
             fs::create_dir_all(root.join("sdk/src"))?;
             fs::write(
@@ -169,5 +183,111 @@ voxamatic-sdk={path="sdk"}
             )?;
         }
         Ok(p)
+    }
+}
+
+pub fn compile(source: &str, sdk: &str) -> Result<Vec<u8>> {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let dir = std::env::current_exe()?.parent().unwrap().to_owned();
+    let bundled = dir.join("compiler.mjs");
+    let (exe, script) = if bundled.is_file() {
+        (
+            dir.join(if cfg!(windows) { "node.exe" } else { "node" }),
+            bundled,
+        )
+    } else {
+        (
+            PathBuf::from("node"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("web/compiler.mjs"),
+        )
+    };
+    let mut cmd = Command::new(exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child=cmd.arg(&script).current_dir(script.parent().unwrap()).env_remove("NODE_OPTIONS").env_remove("NODE_PATH")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+        .map_err(|e|anyhow::anyhow!("Cannot start AssemblyScript compiler. For local builds install Node and run npm ci. {e}"))?;
+    let input = serde_json::to_vec(&serde_json::json!({"source":source,"sdk":sdk}))?;
+    let sent = child.stdin.take().unwrap().write_all(&input);
+    let output = child.wait_with_output()?;
+    ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    sent?;
+    Ok(output.stdout)
+}
+impl Project {
+    pub fn source_text(&self) -> Result<String> {
+        let src = self
+            .source
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No project source"))?;
+        let path = self.root.join(src).canonicalize()?;
+        ensure!(
+            path.starts_with(self.root.canonicalize()?)
+                && path.is_file()
+                && path.metadata()?.len() <= 1 << 20,
+            "Expected a project source file up to 1 MiB"
+        );
+        Ok(fs::read_to_string(path)?)
+    }
+    pub fn sdk(&self) -> Result<String> {
+        let path = self.root.join("vox.ts");
+        if !path.try_exists()? {
+            return Ok(include_str!("../sdk/vox.ts").into());
+        }
+        ensure!(
+            path.canonicalize()?.starts_with(self.root.canonicalize()?)
+                && path.metadata()?.len() <= 1 << 20,
+            "Invalid SDK path"
+        );
+        Ok(fs::read_to_string(path)?)
+    }
+    pub fn write_source(&self, old: &str, text: &str) -> Result<()> {
+        ensure!(
+            self.source_text()? == old,
+            "Source changed on disk. Reload it before saving."
+        );
+        let path = self.root.join(self.source.as_ref().unwrap());
+        self.replace(&path, text.as_bytes())
+    }
+    fn replace(&self, path: &Path, data: &[u8]) -> Result<()> {
+        use std::io::Write;
+        let parent = path.parent().unwrap().canonicalize()?;
+        ensure!(
+            parent.starts_with(self.root.canonicalize()?),
+            "Output must be in the project"
+        );
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        file.write_all(data)?;
+        file.persist(path)?;
+        Ok(())
+    }
+    pub fn write_module(&self, data: &[u8]) -> Result<()> {
+        ensure!(
+            self.source.as_ref() != Some(&self.wasm) && self.wasm != Path::new("manifest.json"),
+            "Choose a separate WASM output"
+        );
+        self.replace(&self.root.join(&self.wasm), data)
+    }
+    pub fn build(&self) -> Result<()> {
+        ensure!(
+            self.source
+                .as_deref()
+                .and_then(Path::extension)
+                .is_some_and(|e| e == "ts"),
+            "Build C and Rust projects with make"
+        );
+        let bytes = compile(&self.source_text()?, &self.sdk()?)?;
+        crate::script::Game::new(&self.scene()?, &bytes)?;
+        self.write_module(&bytes)
     }
 }

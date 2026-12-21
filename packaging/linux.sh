@@ -2,6 +2,9 @@
 set -euo pipefail
 app=target/Voxamatic.AppDir
 install -Dm755 target/release/voxamatic "$app/usr/bin/voxamatic"
+install -Dm755 target/release/node "$app/usr/bin/node"
+install -Dm644 target/release/compiler.mjs "$app/usr/bin/compiler.mjs"
+install -Dm644 target/release/Node-LICENSE.txt "$app/usr/share/licenses/voxamatic/Node-LICENSE.txt"
 install -Dm644 LICENSE "$app/usr/share/licenses/voxamatic/LICENSE"
 install -Dm644 packaging/voxamatic.desktop "$app/usr/share/applications/voxamatic.desktop"
 install -Dm644 packaging/voxamatic.svg "$app/usr/share/icons/hicolor/scalable/apps/voxamatic.svg"

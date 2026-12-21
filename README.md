@@ -17,17 +17,41 @@ The engine reads physical keys. The browser or OS can intercept reserved shortcu
 
 ## Create a project
 
-Run the installed executable as `voxamatic`, or use `cargo run --release --` in its place. With no arguments, Studio opens the current project or creates a C starter under the home directory in `Voxamatic/Pier`.
+Run the installed executable as `voxamatic`, or use `cargo run --release --` in its place. With no arguments, Studio opens the current project or creates an AssemblyScript starter under the home directory in `Voxamatic/Pier`.
 
 ```sh
 voxamatic new Orchard
 voxamatic Orchard
-make -B -C Orchard
+voxamatic build Orchard
 voxamatic pack Orchard
 voxamatic Orchard/game.vxgame
 ```
 
-**Edit source** uses the system file association. Set `VOXAMATIC_EDITOR` to an editor executable to override it. Compile in your terminal. Play reloads the WASM module from disk. The C template includes an initial build. The reference command uses Clang and wasm-ld. From the project directory run
+### Start with AssemblyScript
+
+Open **Code**, edit `main.ts`, then press F8 to compile and play. Escape returns to the editor. **Build** checks your code without starting the game. Click an API example to copy it. The [editor widget](https://github.com/p4ymak/egui_code_editor) runs on desktop and web.
+
+```ts
+import { player, pressed, R1, text } from "./vox";
+
+export function input(): void {
+  if (pressed(R1)) player.jump();
+}
+
+export function update(): void {
+  player.move();
+  player.follow();
+  text("WASD to move, Space to jump");
+}
+```
+
+The first placement is `player`. Give it a dynamic body. Use `body(2)` for the second placement. Asset indices start at zero. See [vox.ts](sdk/vox.ts) for all the functions and [Pier](examples/pier.ts) for a complete game. Studio compiles the entry file and its `./vox` import locally. Desktop packages include the compiler. **External editor** opens the source in the system application. Set `VOXAMATIC_EDITOR` to override it.
+
+In the browser, **Save** in Code downloads `main.ts`. **Export .vxgame** builds a playable cartridge. Keep the source file for future edits. To resume, open the cartridge, stop playback, then open the matching `.ts` file. The compiler runs in a browser worker. Source stays on the device.
+
+### C and Rust
+
+For C, use `voxamatic new OrchardC c`. Both C and Rust projects use external builds. Save the code, run Make in the project, then press Play to reload the WASM module. The C template includes an initial build. The reference command uses Clang and wasm-ld. From the project directory run
 
 ```sh
 clang --target=wasm32 -ffreestanding -nostdlib -Os -Isdk -Wl,--no-entry,--export=update,--export-if-defined=init,--export-if-defined=input,--allow-undefined -o game.wasm main.c
@@ -43,14 +67,14 @@ Only the models directory and the path to the build product are required in `man
 {
   "models": "models",
   "wasm": "game.wasm",
-  "source": "main.c",
+  "source": "main.ts",
   "title": "Orchard",
   "author": "Your name",
   "license": "MIT"
 }
 ```
 
-Expand **Cartridge metadata** to change title, author, and license. **Save** writes the project. **Pack .vxgame** creates a ZIP archive named `game.vxgame` using the current scene. Add a custom `cover.png` at the project root or use the automatic view of the saved camera position. The web editor imports cartridges and downloads a cartridge on Save. Code compilation runs outside the browser.
+Open **Project** to change title, author, and license. **Save** writes the project. **Pack .vxgame** creates a ZIP archive named `game.vxgame` using the current scene. Add a custom `cover.png` at the project root or use the automatic view of the saved camera position. In the web World and Voxels tabs, Save downloads the cartridge.
 
 Format 1 uses four root files. The manifest stores the metadata, numeric format version, and entry, cover and scene filenames. The loader accepts up to 32 MiB of archive data and reads members in memory.
 
@@ -102,7 +126,7 @@ Ordinary calls return their result immediately. For independent writes, use `vx_
 
 ## Build and release
 
-Use stable Rust with Cargo and a graphics driver. Run `cargo test --workspace --release --locked` and `cargo run --release`. For the browser install the wasm32 target and `cargo install wasm-bindgen-cli --version 0.2.130 --locked`, then run `bash packaging/web.sh`. Serve `target/site` over HTTPS or localhost.
+Use stable Rust with Cargo and a graphics driver. For local AssemblyScript builds, install Node 22 and run `npm ci --ignore-scripts` once at the repository root. Run `cargo test --workspace --release --locked` and `cargo run --release`. For the browser install the wasm32 target and `cargo install wasm-bindgen-cli --version 0.2.130 --locked`, then run `bash packaging/web.sh`. Serve `target/site` over HTTPS or localhost.
 
 Linux builds include an AppImage desktop entry, icon, AppStream metadata and a cartridge MIME definition. The desktop integration tool determines whether it registers custom MIME types. The Windows NSIS installer registers the file type per user. Projects remain in the user's files after uninstall.
 

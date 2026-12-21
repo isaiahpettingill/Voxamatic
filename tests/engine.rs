@@ -271,3 +271,34 @@ fn input_and_priority_batches_precede_physics() {
     assert_eq!(g.world().tick, 1);
     assert_eq!(g.world().camera[0], 4.);
 }
+
+#[test]
+fn assemblyscript_demo_responds_before_physics() {
+    let mut game = Game::new(&Scene::sample(), include_bytes!("../examples/starter.wasm")).unwrap();
+    game.frame(128, 128, 0., None).unwrap();
+    assert_eq!(game.world().tick, 0);
+    assert_eq!(game.world().entities.len(), 54);
+    game.step(128, 0).unwrap();
+    assert_eq!(game.world().entities.len(), 54);
+    assert!(game
+        .hud()
+        .iter()
+        .map(|g| g.ch)
+        .collect::<String>()
+        .starts_with("PIER"));
+    game.step(8, 0).unwrap();
+    assert!(game.world().velocity(1).unwrap()[0] > 0.);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn source_save_does_not_overwrite_external_edits() {
+    use voxamatic::project::Project;
+    let dir = tempfile::tempdir().unwrap();
+    let p = Project::create(dir.path(), "assemblyscript").unwrap();
+    let text = p.source_text().unwrap();
+    assert!(text.contains("player.move"));
+    p.write_source(&text, "// changed").unwrap();
+    assert!(p.write_source(&text, "// stale").is_err());
+    assert_eq!(p.source_text().unwrap(), "// changed");
+}

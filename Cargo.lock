@@ -680,6 +680,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui_code_editor"
+version = "0.2.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44af86a3602f15ca0620fcbb3803780ea1df1084f74886b4ce70489a1a0571e2"
+dependencies = [
+ "egui",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3078,7 +3087,9 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "egui-winit",
+ "egui_code_editor",
  "getrandom 0.3.4",
+ "js-sys",
  "naga",
  "open",
  "png 0.17.16",

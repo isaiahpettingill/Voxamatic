@@ -13,21 +13,30 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.20.0'
       - run: |
           sudo apt-get update
           sudo apt-get install -y imagemagick libxkbcommon-x11-0 mesa-vulkan-drivers clang lld desktop-file-utils xvfb libgl1-mesa-dri
           rustup target add wasm32-unknown-unknown
       - run: |
+          npm ci --ignore-scripts
+          npm run compiler -- --desktop
           cargo fmt --all --check
           cargo test --locked --release --workspace
           cargo build --locked --release
-          for lang in c rust; do
+          for lang in assemblyscript c rust; do
             target/release/voxamatic new "$RUNNER_TEMP/$lang" "$lang"
-            make -B -C "$RUNNER_TEMP/$lang"
+            if [[ $lang == assemblyscript ]]; then
+              target/release/voxamatic build "$RUNNER_TEMP/$lang"
+            else
+              make -B -C "$RUNNER_TEMP/$lang"
+            fi
             target/release/voxamatic pack "$RUNNER_TEMP/$lang"
             target/release/voxamatic --check "$RUNNER_TEMP/$lang/game.wasm"
           done
-          cp "$RUNNER_TEMP/c/game.vxgame" target/Pier.vxgame
+          cp "$RUNNER_TEMP/assemblyscript/game.vxgame" target/Pier.vxgame
           bash packaging/linux.sh
           timeout 60 xvfb-run -a target/Voxamatic-x86_64.AppImage --appimage-extract-and-run --smoke
       - uses: actions/upload-artifact@v4
@@ -40,6 +49,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.20.0'
+      - run: npm ci --ignore-scripts
+      - run: npm run compiler -- --desktop
       - run: cargo build --release --locked
       - shell: pwsh
         run: |
@@ -60,6 +74,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.20.0'
       - run: |
           rustup target add wasm32-unknown-unknown
           cli=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl

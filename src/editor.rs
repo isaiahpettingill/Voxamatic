@@ -10,6 +10,8 @@ use egui::*;
 use std::{path::PathBuf, sync::Arc};
 use web_time::Instant;
 
+mod code;
+use code::{Action, Source};
 mod sculpt;
 use sculpt::Brush;
 mod skin;
@@ -44,6 +46,7 @@ pub struct Studio {
     #[cfg(not(target_arch = "wasm32"))]
     pub updater: crate::update::Updater,
     layers: Option<(Arc<Cells>, usize, TextureHandle)>,
+    source: Source,
     styled: bool,
     grid: bool,
     brush: Brush,
@@ -100,11 +103,29 @@ impl Studio {
     pub fn project(p: crate::project::Project) -> anyhow::Result<Self> {
         let mut s = Self::from_scene(p.scene()?)?;
         s.path = p.scene_path();
+        s.source = if let Some(src) = &p.source {
+            match p.source_text() {
+                Ok(text) => {
+                    let built = text == include_str!("../examples/pier.ts")
+                        && std::fs::read(p.root.join(&p.wasm))
+                            .is_ok_and(|bytes| bytes == include_bytes!("../examples/starter.wasm"))
+                        && p.sdk().is_ok_and(|sdk| sdk == code::SDK);
+                    Source::new(src.to_string_lossy().into_owned(), text, built)
+                }
+                Err(e) => {
+                    s.status = e.to_string();
+                    Source::empty()
+                }
+            }
+        } else {
+            Source::empty()
+        };
         s.project = Some(p);
         Ok(s)
     }
     pub fn cartridge(cart: Cartridge) -> anyhow::Result<Self> {
         let mut s = Self::from_scene(cart.scene)?;
+        s.source = Source::empty();
         s.embedded = Some(cart.wasm);
         s.cover = Some(cart.cover);
         s.start()?;
@@ -116,6 +137,7 @@ impl Studio {
             #[cfg(not(target_arch = "wasm32"))]
             updater: Default::default(),
             layers: None,
+            source: Source::starter(),
             styled: false,
             grid: true,
             brush: Brush::Paint,
@@ -174,13 +196,13 @@ impl Studio {
         })
     }
     pub fn dirty(&self) -> bool {
-        self.scene != self.saved
+        self.scene != self.saved || self.source.changed()
     }
     pub fn set_export_path(&mut self, path: PathBuf) {
         self.path = path
     }
     pub fn request_close(&mut self) {
-        if self.scene == self.saved {
+        if !self.dirty() {
             self.quit = true;
         } else {
             self.close_prompt = true;
@@ -188,8 +210,25 @@ impl Studio {
         }
     }
     fn save(&mut self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        if self.source.active {
+            self.save_source();
+            return true;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if self.source.available() {
+            self.request(Action::Pack);
+            return true;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(p) = &mut self.project {
+            if self.source.changed() {
+                if let Err(e) = p.write_source(&self.source.saved, &self.source.text) {
+                    self.status = e.to_string();
+                    return false;
+                }
+                self.source.saved = self.source.text.clone();
+            }
             match p.save(&self.scene) {
                 Ok(()) => {
                     self.saved = self.scene.clone();
@@ -224,7 +263,7 @@ impl Studio {
         Ok(self
             .embedded
             .clone()
-            .unwrap_or_else(|| include_bytes!("../examples/pier.wasm").to_vec()))
+            .unwrap_or_else(|| include_bytes!("../examples/starter.wasm").to_vec()))
     }
     fn export(&self) -> anyhow::Result<String> {
         #[cfg(not(target_arch = "wasm32"))]
@@ -373,11 +412,20 @@ impl Studio {
                 });
                 return;
             }
-            if tab(ui, !self.design, "World").clicked() {
+            if tab(ui, !self.design && !self.source.active, "World").clicked() {
                 self.design = false;
+                self.source.active = false;
             }
-            if tab(ui, self.design, "Voxels").clicked() {
+            if tab(ui, self.design && !self.source.active, "Voxels").clicked() {
                 self.design = true;
+                self.source.active = false;
+            }
+            if self.source.available() && tab(ui, self.source.active, "Code").clicked() {
+                self.source.active = true;
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Err(e) = self.refresh_source() {
+                    self.status = e.to_string();
+                }
             }
             ui.separator();
             ui.menu_button("Project", |ui| {
@@ -429,36 +477,37 @@ impl Studio {
             }
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(p) = &self.project {
-                if ui.button("Edit source").clicked() {
+                if ui.button("External editor").clicked() {
                     self.status = match p.edit() {
                         Ok(()) => "Opened source".into(),
                         Err(e) => e.to_string(),
                     };
                 }
                 if ui.button("Pack .vxgame").clicked() {
-                    self.status = self.export().unwrap_or_else(|e| e.to_string());
+                    self.request(Action::Pack);
                 }
             }
             ui.separator();
-            if ui
-                .add_enabled(!self.undo.is_empty(), Button::new("Undo"))
-                .clicked()
-                || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z))
-            {
-                self.history(true);
-            }
-            if ui
-                .add_enabled(!self.redo.is_empty(), Button::new("Redo"))
-                .clicked()
-                || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z))
-            {
-                self.history(false);
+            if !self.source.active {
+                if ui
+                    .add_enabled(!self.undo.is_empty(), Button::new("Undo"))
+                    .clicked()
+                    || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z))
+                {
+                    self.history(true);
+                }
+                if ui
+                    .add_enabled(!self.redo.is_empty(), Button::new("Redo"))
+                    .clicked()
+                    || ui
+                        .input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z))
+                {
+                    self.history(false);
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if action(ui, "▶   Play   F8", TEAL).clicked() {
-                    if let Err(e) = self.start() {
-                        self.status = e.to_string();
-                    }
+                    self.request(Action::Play);
                 }
                 ui.add(
                     Label::new(RichText::new(&self.scene.meta.title).color(GOLD).strong())
@@ -1103,7 +1152,9 @@ impl Studio {
             theme(ctx);
             self.styled = true;
         }
+        self.poll_build(ctx);
         if !self.playing()
+            && !self.source.active
             && !ctx.wants_keyboard_input()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab))
         {
@@ -1112,8 +1163,8 @@ impl Studio {
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F8)) {
             if self.playing() {
                 self.stop()
-            } else if let Err(e) = self.start() {
-                self.status = e.to_string();
+            } else {
+                self.request(Action::Play);
             }
         }
         if let Err(e) = self.advance() {
@@ -1133,6 +1184,8 @@ impl Studio {
             });
         let hint = if self.playing() {
             "WASD  Move     Space  Jump     K  Break     L  Drop"
+        } else if self.source.active {
+            "F8  Build and play     Ctrl+S  Save     Click an API example to copy"
         } else if self.design {
             if self.brush == Brush::Depth {
                 "Click a pixel to set its thickness    Numbers show the current depth    Right drag  Orbit"
@@ -1161,7 +1214,14 @@ impl Studio {
                     ui.colored_label(SOFT, hint);
                 });
             });
-        if !self.playing() {
+        if !self.playing() && self.source.active {
+            SidePanel::right("guide")
+                .default_width(244.)
+                .frame(dock())
+                .show(ctx, |ui| {
+                    ScrollArea::vertical().show(ui, |ui| self.guide(ui));
+                });
+        } else if !self.playing() {
             SidePanel::left("library")
                 .default_width(216.)
                 .min_width(186.)
@@ -1180,7 +1240,9 @@ impl Studio {
         CentralPanel::default()
             .frame(egui::Frame::new().fill(BASE).inner_margin(10))
             .show(ctx, |ui| {
-                if self.design && !self.playing() {
+                if self.source.active && !self.playing() {
+                    self.code_panel(ui);
+                } else if self.design && !self.playing() {
                     let n = self.scene.assets[self.asset].size;
                     self.layer = self.layer.clamp(0, n - 1);
                     self.depth = self.depth.clamp(1, n);

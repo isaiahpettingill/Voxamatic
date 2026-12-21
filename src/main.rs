@@ -173,12 +173,11 @@ fn main() -> anyhow::Result<()> {
         Some("new") => {
             let path = args
                 .next()
-                .ok_or_else(|| anyhow::anyhow!("new DIRECTORY [c|rust]"))?;
-            let lang = args.next().unwrap_or("c");
-            anyhow::ensure!(matches!(lang, "c" | "rust"), "Use c or rust");
-            Project::create(path.as_ref(), lang == "rust")?;
+                .ok_or_else(|| anyhow::anyhow!("new DIRECTORY [assemblyscript|c|rust]"))?;
+            Project::create(path.as_ref(), args.next().unwrap_or("assemblyscript"))?;
             return Ok(());
         }
+        Some("build") => return Project::load(args.next().unwrap_or(".").as_ref())?.build(),
         Some("pack") => {
             let p = Project::load(args.next().unwrap_or(".").as_ref())?;
             println!("{}", p.pack(&p.scene()?)?.display());
@@ -206,7 +205,7 @@ fn main() -> anyhow::Result<()> {
                     .ok_or_else(|| anyhow::anyhow!("Missing home directory"))?;
                 let root = PathBuf::from(home).join("Voxamatic").join("Pier");
                 if !root.exists() {
-                    Project::create(&root, false)?;
+                    Project::create(&root, "assemblyscript")?;
                 }
                 root
             };

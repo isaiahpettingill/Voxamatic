@@ -45,6 +45,23 @@ with sync_playwright() as pw:
         page.mouse.move(815, 469)
         page.wait_for_timeout(300)
         page.screenshot(path="target/extrude.png")
+        page.mouse.click(346, 26)
+        page.wait_for_timeout(350)
+        page.screenshot(path="target/code.png")
+        def load_ts(source):
+            page.locator('input[type=file]').set_input_files(
+                {"name":"main.ts","mimeType":"text/plain","buffer":source.encode()})
+            page.wait_for_timeout(350)
+            page.keyboard.press("F8", delay=50)
+        load_ts("export function update(): void { broken }")
+        page.wait_for_selector('canvas[data-build="error"]',timeout=30000)
+        page.wait_for_timeout(300)
+        page.screenshot(path="target/diagnostic.png")
+        load_ts('import { player } from "./vox";\nexport function update(): void { player.move(); player.follow(); }')
+        page.wait_for_selector('canvas[data-playing="true"][data-build="ok"]',timeout=30000)
+        page.wait_for_function("Number(document.querySelector('canvas').dataset.tick) > 3")
+        page.keyboard.press("Escape")
+        page.wait_for_selector('canvas[data-playing="false"]')
         assert not errors, errors
     finally:
         if not page.is_closed():

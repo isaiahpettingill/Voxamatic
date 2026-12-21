@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "assemblyscript": "0.28.21",
+    "esbuild": "0.25.12"
+  },
+  "scripts": {
+    "compiler": "node packaging/compiler.mjs"
+  },
+  "name": "voxamatic-compiler"
+}

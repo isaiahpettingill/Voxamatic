@@ -3,6 +3,10 @@ use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 extern "C" {
+    #[wasm_bindgen(catch,js_name=compileVx)]
+    pub async fn compile(source: &str, sdk: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(js_name=downloadSource)]
+    pub fn download_source(text: &str);
     #[wasm_bindgen(js_name=openVx)]
     pub fn open();
     #[wasm_bindgen(js_name=downloadVx)]
@@ -16,8 +20,13 @@ struct Input {
     edges: i32,
     stop: bool,
     cart: Option<Studio>,
+    source: Option<String>,
 }
 thread_local! {static INPUT:RefCell<Input>=RefCell::default();}
+#[wasm_bindgen]
+pub fn load_source(text: String) {
+    INPUT.with_borrow_mut(|v| v.source = Some(text));
+}
 #[wasm_bindgen]
 pub fn load_game(data: &[u8]) -> Result<(), JsValue> {
     let s = Cartridge::read(data)
@@ -39,6 +48,9 @@ impl eframe::App for Studio {
         INPUT.with_borrow_mut(|v| {
             if let Some(s) = v.cart.take() {
                 *self = s;
+            }
+            if let Some(text) = v.source.take() {
+                self.import_source(text);
             }
             if std::mem::take(&mut v.stop) {
                 self.stop();
