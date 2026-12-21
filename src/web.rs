@@ -3,6 +3,8 @@ use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 extern "C" {
+    #[wasm_bindgen(js_name=openVx)]
+    pub fn open();
     #[wasm_bindgen(js_name=downloadVx)]
     pub fn download(bytes: &[u8]);
     #[wasm_bindgen(js_name=vxState)]

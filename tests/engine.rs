@@ -168,3 +168,36 @@ fn smooth_and_snap() {
     assert!((w.visible_position(e, 0.5, false)[0] - 0.2).abs() < 0.001);
     assert_eq!(w.visible_position(e, 0.5, true)[0], 0.);
 }
+
+#[test]
+fn repeated_smash_near_debris() {
+    let mut g = Game::new(&Scene::sample(), include_bytes!("../examples/pier.wasm")).unwrap();
+    for _ in 0..24 {
+        g.step(8, 0).unwrap();
+    }
+    g.step(64, 0).unwrap();
+    assert_eq!(g.world().entities.len(), 60);
+    g.step(0, 0).unwrap();
+    g.step(64, 0).unwrap();
+}
+
+#[test]
+fn old_scripts_can_strike_solid_fragments_without_spending_fracture_budget() {
+    let scene = block(8, Join::Voxel);
+    let code = wat::parse_str(
+        r#"(module
+(import "env" "vox" (func $vox (param i32 i32 i32 i32 i32 i32) (result i32)))
+(func (export "update") (local $id i32)
+(drop (call $vox (i32.const 8)(i32.const 1)(i32.const 3)(i32.const 3)(i32.const 3)(i32.const 16)))
+(local.set $id (i32.const 2))
+(loop $repeat
+(drop (call $vox (i32.const 8)(local.get $id)(i32.const 3)(i32.const 3)(i32.const 3)(i32.const 16)))
+(local.set $id (i32.add (local.get $id)(i32.const 1)))
+(br_if $repeat (i32.le_s (local.get $id)(i32.const 513))))
+))"#,
+    )
+    .unwrap();
+    let mut g = Game::new(&scene, &code).unwrap();
+    g.step(0, 0).unwrap();
+    assert_eq!(g.world().entities.len(), 512);
+}

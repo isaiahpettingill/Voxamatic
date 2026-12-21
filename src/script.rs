@@ -22,7 +22,17 @@ impl State {
     fn call(&mut self, op: i32, a: i32, b: i32, c: i32, d: i32, e: i32) -> i32 {
         self.cost -= match op {
             6 | 7 | 15 => 128,
-            8 => 1536,
+            // Old cartridges can target fragments by the original asset ID.
+            // Solid fragments exit strike before any geometry work.
+            8 if self
+                .world
+                .entities
+                .get(&a)
+                .is_some_and(|e| e.join != crate::model::Join::Solid) =>
+            {
+                1536
+            }
+            18 => 256,
             _ => 1,
         };
         if self.cost < 0 {
@@ -87,6 +97,23 @@ impl State {
                     p[2] + d as f32 + lead * vel[2],
                 ];
                 1
+            }
+            18 => {
+                let Some(origin) = w.entities.get(&a) else {
+                    return 0;
+                };
+                let p = w.position(origin);
+                let radius = b.clamp(0, 4096) as f32;
+                w.entities
+                    .iter()
+                    .filter(|(&id, body)| id != a && body.join != crate::model::Join::Solid)
+                    .filter_map(|(&id, body)| {
+                        let q = w.position(body);
+                        let d2 = (0..3).map(|i| (p[i] - q[i]).powi(2)).sum::<f32>();
+                        (d2 <= radius * radius).then_some((id, d2))
+                    })
+                    .min_by(|x, y| x.1.total_cmp(&y.1))
+                    .map_or(0, |x| x.0)
             }
             _ => 0,
         }

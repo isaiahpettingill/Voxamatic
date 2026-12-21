@@ -21,12 +21,21 @@ with sync_playwright() as pw:
         page.keyboard.down("d")
         page.wait_for_function("Number(document.querySelector('canvas').dataset.tick) > 18")
         page.keyboard.up("d")
-        page.keyboard.press("k")
+        for _ in range(3):
+            tick = int(page.locator("canvas").get_attribute("data-tick"))
+            page.keyboard.press("k", delay=40)
+            page.wait_for_function("t => Number(document.querySelector('canvas').dataset.tick) >= t+3", arg=tick, timeout=10000)
+            assert page.locator("canvas").get_attribute("data-playing") == "true"
         page.keyboard.press("Escape")
         page.wait_for_selector('canvas[data-playing="false"]', timeout=15000)
+        page.wait_for_timeout(400)
+        page.screenshot(path="target/studio.png")
+        page.mouse.dblclick(64,140)
+        page.wait_for_timeout(500)
+        page.screenshot(path="target/voxels.png")
         assert not errors, errors
     finally:
         if not page.is_closed():
             print(page.locator("header").inner_text(), errors)
-            page.screenshot(path="target/studio.png",timeout=5000)
+            page.screenshot(path="target/final.png",timeout=5000)
         browser.close()

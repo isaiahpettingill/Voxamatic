@@ -18,11 +18,8 @@ void update(void) {
     if ((taps & R1) && contact(1,0) && dy == 0) dy = 44;
     velocity(1, dx*pace, dy, dz*pace);
     if (taps & A) {
-        for (int id = next_id(1); id; id = next_id(id)) {
-            if (asset(id) != 1 && asset(id) != 3) continue;
-            int a = pos(id,0)-x, b = pos(id,1)-y, c = pos(id,2)-z;
-            if (a > -17 && a < 17 && b > -17 && b < 17 && c > -17 && c < 17 && a*a+b*b+c*c < 17*17 && strike(id,3,3,3,16)) break;
-        }
+        int target = nearest_breakable(1,17);
+        if (target) strike(target,3,3,3,16);
     }
     if (taps & B) spawn(1,x+10,y+12,z,1);
     follow(1,4,5,4,110);

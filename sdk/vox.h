@@ -25,4 +25,5 @@ static inline void label(int x,int y,const char *text,int rgb){
     while (*text) { vox(16,x,y,*text++,rgb,0); x+=9; }
 }
 static inline int follow(int id,int x,int y,int z,int lead_ms){return vox(17,id,x,y,z,lead_ms);}
+static inline int nearest_breakable(int id,int radius){return vox(18,id,radius,0,0,0);}
 #endif

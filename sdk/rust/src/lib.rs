@@ -80,3 +80,7 @@ pub fn label(mut x: i32, y: i32, text: &str, rgb: i32) {
 pub fn follow(id: i32, x: i32, y: i32, z: i32, lead_ms: i32) -> i32 {
     unsafe { vox(17, id, x, y, z, lead_ms) }
 }
+/// Return the nearest breakable body in range of the given origin, or zero.
+pub fn nearest_breakable(id: i32, radius: i32) -> i32 {
+    unsafe { vox(18, id, radius, 0, 0, 0) }
+}

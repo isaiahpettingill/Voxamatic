@@ -81,7 +81,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: studio-screen
-          path: target/studio.png
+          path: target/*.png
       - uses: actions/upload-pages-artifact@v3
         with:
           path: target/site

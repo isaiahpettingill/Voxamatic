@@ -10,6 +10,9 @@ use egui::*;
 use std::{path::PathBuf, sync::Arc};
 use web_time::Instant;
 
+mod skin;
+mod tools;
+use skin::*;
 const TEAL: Color32 = Color32::from_rgb(97, 224, 194);
 fn coords(ui: &mut Ui, p: &mut Point) {
     ui.horizontal_wrapped(|ui| {
@@ -28,6 +31,11 @@ fn material(ui: &mut Ui, j: &mut Join) {
 pub struct Studio {
     #[cfg(not(target_arch = "wasm32"))]
     pub updater: crate::update::Updater,
+    styled: bool,
+    grid: bool,
+    brush: u8,
+    thumbs: Vec<Option<(Arc<Cells>, TextureHandle)>>,
+    drag: Option<(usize, Point, Pos2)>,
     scene: Scene,
     path: PathBuf,
     #[cfg(not(target_arch = "wasm32"))]
@@ -89,7 +97,13 @@ impl Studio {
         Ok(Self {
             #[cfg(not(target_arch = "wasm32"))]
             updater: Default::default(),
+            styled: false,
+            grid: true,
+            brush: 0,
+            thumbs: vec![],
+            drag: None,
             world_view: View {
+                zoom: 3.95,
                 center: scene.camera.map(|v| v as f32),
                 ..Default::default()
             },
@@ -98,6 +112,7 @@ impl Studio {
             saved: scene.clone(),
             close_prompt: false,
             quit: false,
+            selected: (!scene.objects.is_empty()).then_some(0),
             scene,
             path: "game.vxgame".into(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -109,7 +124,7 @@ impl Studio {
             redo: vec![],
             editing: false,
             asset: 0,
-            selected: None,
+
             design: false,
             stamp: false,
             dynamic: false,
@@ -262,7 +277,9 @@ impl Studio {
         if self.scene != self.last {
             match self.scene.compile() {
                 Ok(cache) => {
-                    self.cache = cache;
+                    if self.scene.assets != self.last.assets {
+                        self.cache = cache;
+                    }
                     if !self.editing {
                         if self.undo.len() >= 48 {
                             self.undo.remove(0);
@@ -276,6 +293,9 @@ impl Studio {
                 }
                 Err(err) => {
                     self.scene = self.last.clone();
+                    self.cache = self.scene.compile().unwrap();
+                    self.selected = None;
+                    self.asset = self.asset.min(self.cache.len() - 1);
                     self.status = err.to_string();
                 }
             }
@@ -286,22 +306,16 @@ impl Studio {
     }
     fn bar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.colored_label(TEAL, RichText::new("VOXAMATIC").strong().size(19.));
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let blocked = self.dirty() || self.playing();
-                self.quit |= self.updater.ui(ui, blocked);
-            }
+            logo(ui);
             ui.separator();
             if self.playing() {
-                if ui.button("Stop   Esc").clicked() {
-                    self.stop();
-                }
+                ui.strong(&self.scene.meta.title);
+                ui.label(&self.scene.meta.author);
+                ui.label(&self.scene.meta.license);
                 ui.menu_button("Camera", |ui| {
                     ui.checkbox(&mut self.snap_motion, "Snap bodies to voxels");
                     ui.add(Slider::new(&mut self.follow_speed, 2.0..=22.).text("Follow speed"));
                     ui.add(Slider::new(&mut self.play_view.zoom, 1.0..=12.).text("Zoom"));
-                    ui.label("Right drag to orbit. Scroll to zoom.");
                     if ui.button("Reset camera").clicked() {
                         self.play_view = View {
                             center: self.play_view.center,
@@ -310,43 +324,41 @@ impl Studio {
                         };
                     }
                 });
-                ui.label(&self.scene.meta.title);
-                ui.label(&self.scene.meta.author);
-                ui.label(&self.scene.meta.license);
-            } else {
-                ui.selectable_value(&mut self.design, false, "World");
-                ui.selectable_value(&mut self.design, true, "Voxels");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if action(ui, "Stop   Esc", PINK).clicked() {
+                        self.stop()
+                    }
+                });
+                return;
+            }
+            if tab(ui, !self.design, "World").clicked() {
+                self.design = false;
+            }
+            if tab(ui, self.design, "Voxels").clicked() {
+                self.design = true;
+            }
+            ui.separator();
+            ui.menu_button("Project", |ui| {
+                ui.set_width(230.);
+                section(ui, "CARTRIDGE");
+                for (name, value) in [
+                    ("Title", &mut self.scene.meta.title),
+                    ("Author", &mut self.scene.meta.author),
+                    ("License", &mut self.scene.meta.license),
+                ] {
+                    ui.label(name);
+                    ui.text_edit_singleline(value);
+                }
                 ui.separator();
+                #[cfg(target_arch = "wasm32")]
+                ui.hyperlink_to(
+                    "Source and SDKs",
+                    "https://github.com/isaiahpettingill/Voxamatic",
+                );
                 if ui
-                    .add_enabled(!self.undo.is_empty(), Button::new("Undo"))
+                    .button(RichText::new("Clear placements").color(PINK))
                     .clicked()
                 {
-                    self.history(true);
-                }
-                if ui
-                    .add_enabled(!self.redo.is_empty(), Button::new("Redo"))
-                    .clicked()
-                {
-                    self.history(false);
-                }
-                if ui.button("Save").clicked()
-                    || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S))
-                {
-                    self.save();
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Some(p) = &self.project {
-                    if ui.button("Edit source").clicked() {
-                        self.status = match p.edit() {
-                            Ok(()) => "Opened source".into(),
-                            Err(e) => e.to_string(),
-                        };
-                    }
-                    if ui.button("Pack .vxgame").clicked() {
-                        self.status = self.export().unwrap_or_else(|e| e.to_string());
-                    }
-                }
-                if ui.button("Clear placements").clicked() {
                     self.scene.objects.clear();
                     self.selected = None;
                     self.design = false;
@@ -356,122 +368,199 @@ impl Studio {
                         ..Default::default()
                     };
                     self.stamp = true;
+                    ui.close_menu();
                 }
-                if ui
-                    .add(Button::new(RichText::new("  Play  ").color(Color32::BLACK)).fill(TEAL))
-                    .clicked()
-                {
+            });
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let blocked = self.dirty();
+                self.quit |= self.updater.ui(ui, blocked);
+            }
+            #[cfg(target_arch = "wasm32")]
+            if ui.button("Open").clicked() {
+                crate::web::open();
+            }
+            if ui.button("Save").clicked()
+                || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S))
+            {
+                self.save();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(p) = &self.project {
+                if ui.button("Edit source").clicked() {
+                    self.status = match p.edit() {
+                        Ok(()) => "Opened source".into(),
+                        Err(e) => e.to_string(),
+                    };
+                }
+                if ui.button("Pack .vxgame").clicked() {
+                    self.status = self.export().unwrap_or_else(|e| e.to_string());
+                }
+            }
+            ui.separator();
+            if ui
+                .add_enabled(!self.undo.is_empty(), Button::new("Undo"))
+                .clicked()
+                || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z))
+            {
+                self.history(true);
+            }
+            if ui
+                .add_enabled(!self.redo.is_empty(), Button::new("Redo"))
+                .clicked()
+                || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z))
+            {
+                self.history(false);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if action(ui, "▶   Play   F8", TEAL).clicked() {
                     if let Err(e) = self.start() {
                         self.status = e.to_string();
                     }
                 }
-            }
+                ui.add(
+                    Label::new(RichText::new(&self.scene.meta.title).color(GOLD).strong())
+                        .truncate(),
+                );
+            });
         });
     }
     fn library(&mut self, ui: &mut Ui) {
-        ui.collapsing("Cartridge metadata", |ui| {
-            ui.label("Title");
-            ui.text_edit_singleline(&mut self.scene.meta.title);
-            ui.label("Author");
-            ui.text_edit_singleline(&mut self.scene.meta.author);
-            ui.label("License (SPDX or text)");
-            ui.text_edit_singleline(&mut self.scene.meta.license);
+        ui.horizontal(|ui| {
+            ui.heading("Assets");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.menu_button("+ New", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.tile, false, "Sprite");
+                        ui.selectable_value(&mut self.tile, true, "Tile");
+                    });
+                    ui.horizontal(|ui| {
+                        for n in SIZES {
+                            ui.selectable_value(&mut self.size, n, format!("{n}³"));
+                        }
+                    });
+                    if action(ui, "Create", TEAL).clicked() {
+                        self.asset = self.scene.assets.len();
+                        self.scene.assets.push(Asset::new(
+                            &format!("Model {}", self.asset),
+                            self.size,
+                            self.tile,
+                        ));
+                        self.cache.push(Arc::default());
+                        self.design = true;
+                        self.layer = 0;
+                        self.selected = None;
+                        self.snap = self.size;
+                        ui.close_menu();
+                    }
+                });
+            });
         });
-        ui.heading("Library");
-        ui.add_space(6.);
+        let w = ((ui.available_width() - 8.) / 2.).floor();
+        self.thumbs.resize_with(self.cache.len(), || None);
         ScrollArea::vertical()
             .id_salt("assets")
-            .max_height(260.)
+            .max_height((ui.available_height() * 0.56).max(224.))
             .show(ui, |ui| {
-                for (i, a) in self.scene.assets.iter().enumerate() {
-                    let kind = if a.tile { "Tile" } else { "Sprite" };
-                    if ui
-                        .selectable_label(
-                            i == self.asset,
-                            format!("{i}   {}    ·    {kind} {}³", a.name, a.size),
-                        )
-                        .clicked()
-                    {
-                        self.asset = i;
-                        self.offset = [0; 3];
-                        self.selected = None;
-                        self.snap = a.size;
-                    }
+                for row in (0..self.cache.len()).step_by(2) {
+                    ui.horizontal(|ui| {
+                        for i in row..(row + 2).min(self.cache.len()) {
+                            let a = &self.scene.assets[i];
+                            let cells = &self.cache[i];
+                            let slot = &mut self.thumbs[i];
+                            if slot
+                                .as_ref()
+                                .is_some_and(|(old, _)| !Arc::ptr_eq(old, cells))
+                            {
+                                *slot = None;
+                            }
+                            let (_, texture) = slot
+                                .get_or_insert_with(|| (cells.clone(), thumbnail(ui.ctx(), cells)));
+                            let (r, res) = ui.allocate_exact_size(vec2(w, 109.), Sense::click());
+                            let active = i == self.asset;
+                            let edge = if active {
+                                TEAL
+                            } else if res.hovered() {
+                                GOLD
+                            } else {
+                                LINE
+                            };
+                            let p = ui.painter().with_clip_rect(r);
+                            p.rect_filled(r, 4., if active { TILE } else { BASE });
+                            p.image(
+                                texture.id(),
+                                Rect::from_center_size(
+                                    r.center_top() + vec2(0., 36.),
+                                    Vec2::splat(80.),
+                                ),
+                                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                                Color32::WHITE,
+                            );
+                            p.text(
+                                r.center_bottom() - vec2(0., 29.),
+                                Align2::CENTER_CENTER,
+                                &a.name,
+                                FontId::proportional(14.),
+                                if active { TEAL } else { TEXT },
+                            );
+                            p.text(
+                                r.center_bottom() - vec2(0., 12.),
+                                Align2::CENTER_CENTER,
+                                format!("{}  {}³", if a.tile { "Tile" } else { "Sprite" }, a.size),
+                                FontId::monospace(11.),
+                                SOFT,
+                            );
+                            p.rect_stroke(
+                                r,
+                                4.,
+                                (if active { 2. } else { 1. }, edge),
+                                StrokeKind::Inside,
+                            );
+                            if res.clicked() {
+                                self.asset = i;
+                                self.offset = [0; 3];
+                                self.selected = None;
+                                self.snap = a.size;
+                                self.stamp = true;
+                                if res.double_clicked() {
+                                    self.design = true;
+                                }
+                            }
+                            res.on_hover_text(format!("{}  ·  Double-click to edit", a.name));
+                        }
+                    });
                 }
             });
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tile, false, "Sprite");
-            ui.selectable_value(&mut self.tile, true, "Tile");
-        });
-        ui.horizontal(|ui| {
-            for n in SIZES {
-                ui.selectable_value(&mut self.size, n, format!("{n}³"));
-            }
-        });
-        if ui.button("+ New asset").clicked() {
-            self.asset = self.scene.assets.len();
-            self.scene.assets.push(Asset::new(
-                &format!("Model {}", self.asset),
-                self.size,
-                self.tile,
-            ));
-            self.cache.push(Arc::default());
-            self.design = true;
-            self.layer = 0;
-            self.selected = None;
-            self.snap = self.size;
-        }
-        ui.separator();
         if self.design {
-            let a = &mut self.scene.assets[self.asset];
-            ui.text_edit_singleline(&mut a.name);
-            ui.label("Default join");
-            material(ui, &mut a.join);
-            ui.separator();
-            ui.label("Swatches");
-            Grid::new("colors").num_columns(4).show(ui, |ui| {
-                for (i, c) in PALETTE.into_iter().enumerate() {
-                    let [r, g, b] = c;
-                    let mut button = Button::new("")
-                        .fill(Color32::from_rgb(r, g, b))
-                        .min_size(vec2(32., 25.));
-                    if c == self.color {
-                        button = button.stroke((2., Color32::WHITE));
-                    }
-                    if ui.add(button).clicked() {
-                        self.color = c;
-                    }
-                    if i % 4 == 3 {
-                        ui.end_row();
-                    }
+            section(ui, "PALETTE");
+            swatches(ui, &mut self.color);
+        } else {
+            section(ui, "PLACEMENT");
+            ui.checkbox(&mut self.dynamic, "Dynamic body");
+            ui.label(
+                RichText::new("Click an asset to stamp it. Double-click to edit voxels.")
+                    .color(SOFT),
+            );
+            section(ui, "DISPLAY CENTER");
+            coords(ui, &mut self.scene.camera);
+            ui.horizontal(|ui| {
+                if ui.button("Go to").clicked() {
+                    self.world_view.center = self.scene.camera.map(|v| v as f32);
+                }
+                if ui.button("Use view").clicked() {
+                    self.scene.camera = self.world_view.center.map(|v| v.round() as i32);
                 }
             });
-            ui.color_edit_button_srgb(&mut self.color);
-        } else {
-            ui.heading("Placement");
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.stamp, false, "Select");
-                ui.selectable_value(&mut self.stamp, true, "Stamp");
-            });
-            ui.checkbox(&mut self.dynamic, "Dynamic body");
-            ui.add(DragValue::new(&mut self.plane).prefix("Work plane Y  "));
-            ui.add(Slider::new(&mut self.snap, 1..=64).text("Snap"));
-            ui.separator();
-            ui.label("Display center");
-            coords(ui, &mut self.scene.camera);
-            if ui.button("Go to display").clicked() {
-                self.world_view.center = self.scene.camera.map(|v| v as f32);
-            }
-            if ui.button("Use current view").clicked() {
-                self.scene.camera = self.world_view.center.map(|v| v.round() as i32);
-            }
-            ui.label("Pan with middle drag. Orbit with right drag. Scroll to zoom.");
         }
     }
     fn inspector(&mut self, ui: &mut Ui) {
         if self.design {
-            ui.heading("Linked parts");
+            ui.heading("Model");
+            let a = &mut self.scene.assets[self.asset];
+            ui.text_edit_singleline(&mut a.name);
+            section(ui, "DEFAULT JOIN");
+            material(ui, &mut a.join);
+            section(ui, "LINKED PARTS");
             let n = self.scene.assets[self.asset].size;
             let options: Vec<_> = self.scene.assets[..self.asset]
                 .iter()
@@ -516,41 +605,83 @@ impl Studio {
             }
             ui.label("Paint covers linked parts. Erase reveals the source.");
         } else {
-            ui.heading("Scene");
+            ui.heading("Inspector");
             if let Some(i) = self.selected {
                 let o = &mut self.scene.objects[i];
-                ui.label(format!(
-                    "ID {}   /   {}",
-                    i + 1,
-                    self.scene.assets[o.asset].name
-                ));
+                ui.colored_label(
+                    GOLD,
+                    format!("{}   #{}", self.scene.assets[o.asset].name, i + 1),
+                );
+                section(ui, "POSITION");
                 coords(ui, &mut o.at);
+                ui.horizontal(|ui| {
+                    if ui.button("Focus").clicked() {
+                        self.world_view.center =
+                            o.at.map(|v| v as f32 + self.scene.assets[o.asset].size as f32 / 2.);
+                    }
+                    if ui.button("Edit voxels").clicked() {
+                        self.asset = o.asset;
+                        self.design = true;
+                    }
+                });
+                section(ui, "PHYSICS");
                 ui.checkbox(&mut o.dynamic, "Dynamic body");
                 material(ui, &mut o.join);
-                if ui.button("Focus").clicked() {
-                    self.world_view.center =
-                        o.at.map(|v| v as f32 + self.scene.assets[o.asset].size as f32 / 2.);
-                }
-                if ui.button("Edit source").clicked() {
-                    self.asset = o.asset;
-                    self.design = true;
-                }
-                if ui.button("Remove placement").clicked() {
-                    self.scene.objects.remove(i);
-                    self.selected = None;
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("Duplicate").clicked() {
+                        let mut copy = self.scene.objects[i].clone();
+                        copy.at[0] = copy.at[0].saturating_add(self.snap);
+                        self.selected = Some(self.scene.objects.len());
+                        self.scene.objects.push(copy);
+                        self.stamp = false;
+                    }
+                    if ui.button(RichText::new("Remove").color(PINK)).clicked() {
+                        self.scene.objects.remove(i);
+                        self.selected = None;
+                    }
+                });
+            } else {
+                ui.label(if self.stamp {
+                    "Click the grid to place the preview."
+                } else {
+                    "Select an object in the view or scene list."
+                });
             }
-            ui.separator();
+            section(ui, &format!("SCENE   /   {}", self.scene.objects.len()));
+            let mut groups = vec![vec![]; self.scene.assets.len()];
             for (i, o) in self.scene.objects.iter().enumerate() {
-                if ui
-                    .selectable_label(
-                        Some(i) == self.selected,
-                        format!("{}   {}", i + 1, self.scene.assets[o.asset].name),
-                    )
-                    .clicked()
-                {
-                    self.selected = Some(i);
+                groups[o.asset].push(i);
+            }
+            for (asset, ids) in groups.into_iter().enumerate() {
+                if ids.is_empty() {
+                    continue;
                 }
+                let active = self
+                    .selected
+                    .is_some_and(|i| self.scene.objects[i].asset == asset);
+                let title = format!("{}    × {}", self.scene.assets[asset].name, ids.len());
+                CollapsingHeader::new(RichText::new(title).color(if active { TEAL } else { TEXT }))
+                    .id_salt(("group", asset))
+                    .default_open(ids.len() <= 2)
+                    .show(ui, |ui| {
+                        for i in ids {
+                            let o = &self.scene.objects[i];
+                            if ui
+                                .selectable_label(
+                                    self.selected == Some(i),
+                                    RichText::new(format!("#{:02}  {:?}", i + 1, o.at)).monospace(),
+                                )
+                                .clicked()
+                            {
+                                self.selected = Some(i);
+                                self.stamp = false;
+                                self.asset = asset;
+                                self.world_view.center = o
+                                    .at
+                                    .map(|v| v as f32 + self.scene.assets[asset].size as f32 / 2.);
+                            }
+                        }
+                    });
             }
         }
     }
@@ -582,8 +713,10 @@ impl Studio {
                 );
                 let color = if let Some(&[r, g, b]) = self.cache[self.asset].get(&point(u, v)) {
                     Color32::from_rgb(r, g, b)
+                } else if (u + v) % 2 == 0 {
+                    TILE
                 } else {
-                    Color32::from_gray(if (u + v) % 2 == 0 { 50 } else { 60 })
+                    PANEL
                 };
                 ui.painter().rect_filled(square.shrink(0.35), 0., color);
             }
@@ -605,19 +738,31 @@ impl Studio {
                     .rect_stroke(square, 0., (1., TEAL), StrokeKind::Inside);
                 let erase = res.secondary_clicked() || res.dragged_by(PointerButton::Secondary);
                 if erase || res.clicked() || res.dragged_by(PointerButton::Primary) {
-                    self.scene.assets[self.asset].brush(p, (!erase).then_some(self.color));
+                    if !erase && self.brush == 2 {
+                        if let Some(c) = self.cache[self.asset].get(&p) {
+                            self.color = *c;
+                            self.brush = 0;
+                        }
+                    } else {
+                        self.scene.assets[self.asset]
+                            .brush(p, (!erase && self.brush == 0).then_some(self.color));
+                    }
                 }
                 ui.monospace(format!("{p:?}"));
             }
         }
-        ui.label("Left to paint   /   Right to erase");
     }
     fn viewport(&mut self, ui: &mut Ui, model: bool) {
         let avail = ui.available_size();
         let scale = (avail.x / W as f32).min(avail.y / H as f32).max(0.001);
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(W as f32, H as f32) * scale, Sense::click_and_drag());
         let playing = self.playing();
+        let (outer, response) =
+            ui.allocate_exact_size(avail.max(Vec2::splat(1.)), Sense::click_and_drag());
+        let rect = if playing {
+            Rect::from_center_size(outer.center(), vec2(W as f32, H as f32) * scale)
+        } else {
+            outer
+        };
         let v = if playing {
             &mut self.play_view
         } else if model {
@@ -646,6 +791,16 @@ impl Studio {
             view.center = [n * 0.5; 3];
             view.zoom = (view.zoom * 64. / n).min(40.);
         }
+        let canvas = tools::Canvas {
+            view,
+            rect,
+            scale,
+            painter: ui.painter().with_clip_rect(rect),
+        };
+        canvas
+            .painter
+            .rect_filled(rect, 3., Color32::from_rgb(34, 39, 58));
+        let mut preview = None;
         let mut draw;
         if let Some(g) = &self.game {
             let w = g.world();
@@ -671,11 +826,19 @@ impl Studio {
             }
         } else {
             draw = self.gpu.begin(view);
+            draw.fit(scale, rect.size());
             if model {
                 self.gpu
                     .add(&mut draw, &self.cache[self.asset], [0.; 3], false, false);
             } else {
+                if self.grid {
+                    canvas.grid(self.plane, self.snap);
+                }
+                let pick = response.clicked() && !self.stamp;
+                let mut best = f32::NEG_INFINITY;
+                let mut selected = None;
                 for (i, o) in self.scene.objects.iter().enumerate() {
+                    let start = draw.count();
                     self.gpu.add(
                         &mut draw,
                         &self.cache[o.asset],
@@ -683,11 +846,59 @@ impl Studio {
                         self.selected == Some(i),
                         o.dynamic,
                     );
+                    if pick {
+                        if let Some(t) = draw.hit(
+                            start,
+                            (response.interact_pointer_pos().unwrap() - rect.center()) / scale,
+                        ) {
+                            if t > best {
+                                best = t;
+                                selected = Some(i);
+                            }
+                        }
+                    }
+                }
+                if pick && self.drag.is_none() {
+                    self.selected = selected;
+                    if let Some(i) = selected {
+                        self.asset = self.scene.objects[i].asset;
+                    }
+                }
+                if self.stamp {
+                    if let Some(cursor) = response.hover_pos() {
+                        let d = (cursor - rect.center()) / scale;
+                        let mut at = view
+                            .plane(W as f32 / 2. + d.x, H as f32 / 2. + d.y, self.plane as f32)
+                            .map(|v| ((v / self.snap as f32).floor() * self.snap as f32) as i32);
+                        at[1] = self.plane;
+                        let valid = !self
+                            .scene
+                            .objects
+                            .iter()
+                            .any(|o| o.at == at && o.asset == self.asset);
+                        if valid {
+                            self.gpu.add(
+                                &mut draw,
+                                &self.cache[self.asset],
+                                at.map(|v| v as f32),
+                                true,
+                                false,
+                            );
+                            if response.clicked() {
+                                self.selected = Some(self.scene.objects.len());
+                                self.scene.objects.push(Placement {
+                                    asset: self.asset,
+                                    at,
+                                    dynamic: self.dynamic,
+                                    join: self.scene.assets[self.asset].join,
+                                });
+                            }
+                        }
+                        preview = Some((at, valid));
+                    }
                 }
             }
         }
-        ui.painter()
-            .rect_filled(rect, 0., Color32::from_rgb(32, 40, 61));
         ui.painter()
             .add(egui_wgpu::Callback::new_paint_callback(rect, draw));
         if let Some(g) = &self.game {
@@ -703,59 +914,37 @@ impl Studio {
                 );
             }
         }
-        if playing || model {
+        if playing {
             return;
         }
-        if let Some(cursor) = response.hover_pos() {
-            let p = (cursor - rect.min) / scale;
-            if self.stamp {
-                let mut at = view
-                    .plane(p.x, p.y, self.plane as f32)
-                    .map(|v| ((v / self.snap as f32).floor() * self.snap as f32) as i32);
-                at[1] = self.plane;
-                let n = self.scene.assets[self.asset].size as f32;
-                let project = |x: f32, z: f32| {
-                    let [u, v, _] =
-                        view.project([at[0] as f32 + x, self.plane as f32, at[2] as f32 + z]);
-                    rect.min + vec2(u, v) * scale
-                };
-                ui.painter().with_clip_rect(rect).add(Shape::convex_polygon(
-                    vec![
-                        project(0., 0.),
-                        project(n, 0.),
-                        project(n, n),
-                        project(0., n),
-                    ],
-                    Color32::from_rgba_unmultiplied(80, 225, 184, 52),
-                    (1., TEAL),
-                ));
-                ui.monospace(format!("Place at {at:?}"));
-                if response.clicked()
-                    && !self
-                        .scene
-                        .objects
-                        .iter()
-                        .any(|o| o.at == at && o.asset == self.asset)
-                {
-                    self.selected = Some(self.scene.objects.len());
-                    self.scene.objects.push(Placement {
-                        asset: self.asset,
-                        at,
-                        dynamic: self.dynamic,
-                        join: self.scene.assets[self.asset].join,
-                    });
-                }
-            } else if response.clicked() {
-                let i = (p.y as usize).min(H - 1) * W + (p.x as usize).min(W - 1);
-                let mut frame = Frame::new(view);
-                for (j, o) in self.scene.objects.iter().enumerate() {
-                    frame.draw(&self.cache[o.asset], o.at.map(|v| v as f32), j + 1, false);
-                }
-                self.selected = frame.ids[i].checked_sub(1);
-            }
+        if model {
+            canvas.bounds([0; 3], self.scene.assets[self.asset].size, LINE);
+        } else if !self.stamp {
+            canvas.transform(self, &response, ui);
+        } else if let Some((at, valid)) = preview {
+            let col = if valid { TEAL } else { PINK };
+            canvas.bounds(at, self.scene.assets[self.asset].size, col);
+            canvas.painter.text(
+                rect.left_top() + vec2(14., 14.),
+                Align2::LEFT_TOP,
+                format!("{}   {:?}", self.scene.assets[self.asset].name, at),
+                FontId::monospace(14.),
+                col,
+            );
         }
+        canvas.axes(rect.right_top() + vec2(-55., 56.), 34., None);
     }
     pub fn ui(&mut self, ctx: &Context) {
+        if !self.styled {
+            theme(ctx);
+            self.styled = true;
+        }
+        if !self.playing()
+            && !ctx.wants_keyboard_input()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab))
+        {
+            self.design = !self.design;
+        }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F8)) {
             if self.playing() {
                 self.stop()
@@ -767,49 +956,92 @@ impl Studio {
             self.stop();
             self.status = format!("Script error  /  {e}");
         }
-        TopBottomPanel::top("tools").show(ctx, |ui| {
-            ui.add_space(6.);
-            self.bar(ui);
-            ui.add_space(5.);
-        });
-        TopBottomPanel::bottom("status").show(ctx, |ui| {
+        TopBottomPanel::top("tools")
+            .frame(
+                egui::Frame::new()
+                    .fill(BASE)
+                    .inner_margin(Margin::symmetric(12, 4)),
+            )
+            .show(ctx, |ui| {
+                ui.add_space(6.);
+                self.bar(ui);
+                ui.add_space(5.);
+            });
+        TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(BASE).inner_margin(Margin::symmetric(12,6))).show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(TEAL, "192 × 112 × 192");
-                ui.separator();
-                ui.label(format!(
-                    "{} assets    {} placements",
-                    self.scene.assets.len(),
-                    self.scene.objects.len()
-                ));
+                ui.colored_label(TEAL,"192 × 112 × 192");
                 ui.separator();
                 ui.label(&self.status);
+                ui.separator();
+                ui.colored_label(SOFT,if self.playing(){"WASD  Move     Space  Jump     K  Break     L  Drop"}else if self.design{"Right-click  Erase     Right drag  Orbit preview     Wheel  Zoom"}else{"Right drag  Orbit     Middle drag  Pan     Wheel  Zoom     Shift  Fine move"});
             });
         });
         if !self.playing() {
             SidePanel::left("library")
-                .default_width(215.)
+                .default_width(216.)
+                .min_width(186.)
+                .frame(dock())
                 .show(ctx, |ui| {
                     ScrollArea::vertical().show(ui, |ui| self.library(ui));
                 });
             SidePanel::right("details")
-                .default_width(224.)
+                .default_width(234.)
+                .min_width(200.)
+                .frame(dock())
                 .show(ctx, |ui| {
                     ScrollArea::vertical().show(ui, |ui| self.inspector(ui));
                 });
         }
-        CentralPanel::default().show(ctx, |ui| {
-            if self.design && !self.playing() {
-                ui.columns(2, |cols| {
-                    cols[0].heading("Slice editor");
-                    self.slice(&mut cols[0]);
-                    cols[1].heading("Preview");
-                    self.viewport(&mut cols[1], true);
-                    cols[1].label("Right drag to orbit   /   Scroll to zoom");
-                });
-            } else {
-                ui.vertical_centered(|ui| self.viewport(ui, false));
-            }
-        });
+        CentralPanel::default()
+            .frame(egui::Frame::new().fill(BASE).inner_margin(10))
+            .show(ctx, |ui| {
+                if self.design && !self.playing() {
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, label) in ["Paint", "Erase", "Pick"].into_iter().enumerate() {
+                            if tab(ui, self.brush == i as u8, label).clicked() {
+                                self.brush = i as u8;
+                            }
+                        }
+                        ui.separator();
+                        ui.strong(&self.scene.assets[self.asset].name);
+                    });
+                    ui.columns(2, |cols| {
+                        section(&mut cols[0], "SLICE");
+                        self.slice(&mut cols[0]);
+                        section(&mut cols[1], "3D PREVIEW");
+                        self.viewport(&mut cols[1], true);
+                    });
+                } else {
+                    if !self.playing() {
+                        ui.horizontal_wrapped(|ui| {
+                            if tab(ui, !self.stamp, "Select").clicked() {
+                                self.stamp = false;
+                            }
+                            if tab(ui, self.stamp, "Stamp").clicked() {
+                                self.stamp = true;
+                                self.selected = None;
+                            }
+                            ui.separator();
+                            ui.add(
+                                DragValue::new(&mut self.snap)
+                                    .range(1..=64)
+                                    .prefix("Snap  "),
+                            );
+                            ui.add(DragValue::new(&mut self.plane).prefix("Y  "))
+                                .on_hover_text("Height of placement plane");
+                            ui.checkbox(&mut self.grid, "Grid");
+                            if ui.button("Reset view").clicked() {
+                                self.world_view = View {
+                                    center: self.scene.camera.map(|v| v as f32),
+                                    zoom: 3.95,
+                                    ..Default::default()
+                                };
+                            }
+                        });
+                    }
+                    self.viewport(ui, false);
+                }
+            });
         if self.close_prompt {
             egui::Modal::new(Id::new("exit")).show(ctx, |ui| {
                 ui.heading("Save changes before closing?");

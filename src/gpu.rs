@@ -224,6 +224,41 @@ impl CallbackTrait for Draw {
         pass.draw(0..18, 0..self.instances.len() as u32);
     }
 }
+impl Draw {
+    pub fn fit(&mut self, pixels_per_unit: f32, size: egui::Vec2) {
+        self.uniforms[0][3] = 2. * self.view.zoom * pixels_per_unit / size.x;
+        self.uniforms[1][3] = 2. * self.view.zoom * pixels_per_unit / size.y;
+    }
+    pub fn count(&self) -> usize {
+        self.instances.len()
+    }
+    // Intersect a single orthographic ray with the clipped blocks added for one placement.
+    pub fn hit(&self, start: usize, delta: egui::Vec2) -> Option<f32> {
+        let [right, down, eye] = self.view.basis();
+        self.instances[start..]
+            .iter()
+            .filter_map(|b| {
+                let mut near = f32::NEG_INFINITY;
+                let mut far = f32::INFINITY;
+                for i in 0..3 {
+                    let origin = (right[i] * delta.x + down[i] * delta.y) / self.view.zoom;
+                    let a = b.low[i] - origin;
+                    let z = a + b.size[i];
+                    if eye[i].abs() < 1e-6 {
+                        if a > 0. || z < 0. {
+                            return None;
+                        }
+                    } else {
+                        let (a, z) = (a / eye[i], z / eye[i]);
+                        near = near.max(a.min(z));
+                        far = far.min(a.max(z));
+                    }
+                }
+                (near <= far).then_some(far)
+            })
+            .max_by(f32::total_cmp)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

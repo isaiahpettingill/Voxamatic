@@ -63,10 +63,10 @@ Format 1 uses four root files. The manifest stores the metadata, numeric format 
 
 ## Author a world
 
-1. Choose Sprite or Tile and 8³, 16³, 32³ or 64³. Select **New asset**.
+1. Select **+ New**. Choose Sprite or Tile and 8³, 16³, 32³ or 64³. Click **Create**. Double-click a thumbnail to edit an existing asset.
 2. Paint on any X, Y or Z slice with the left mouse button. Erase with the right button. Orbit the 3D preview to check the result.
 3. Link earlier assets at integer offsets. Parts must fit inside the parent. Local paint covers the linked geometry. Erase it to reveal the source. Changes to a source propagate to every placement.
-4. Select **World**, set the work plane height and snap interval, and click in Stamp mode. Use middle drag to pan. Select a placement to move it, focus it, or change its physics. Clear placements keeps the library. Undo restores the previous scene.
+4. Open **World** and click an asset. Set **Y** and **Snap**, then click to place the preview. Drag with the middle button to pan or the right button to orbit. Scroll to zoom. In **Select**, click an object and drag its X, Y or Z handle. Hold Shift for one-voxel steps. Click an instance in the grouped scene list to focus it. **Project** contains cartridge metadata and **Clear placements**. Undo restores the previous scene.
 5. Each placement can be fixed or dynamic. Solid holds the model together. Chunk detaches 4³ regions, Slice detaches horizontal layers and Voxel detaches individual cells. A script calls strike to apply damage. Detached groups become solid bodies. A strike over 512 pieces or the 4096-body simulation limit fails without changing the object.
 
 The world has no wall at the display edge. Rapier uses floating-point coordinates, so precision decreases far from the origin. Y is up. Dynamic bodies translate with locked rotation and continuous collision detection. The display clips to 192 × 112 × 192 voxels centered on the camera. Wgpu draws merged boxes with depth testing, directional light, edge highlights, distance haze and contact shadows for up to eight dynamic bodies. Browsers can use WebGPU or WebGL2. The 640 × 416 coordinate system sets the projection and HUD layout. The GPU rasterizes at the viewport resolution.
@@ -78,7 +78,7 @@ See [the C header](sdk/vox.h), [Rust SDK](sdk/rust/src/lib.rs), [C demo](example
 - held and pressed return button masks. ticks measures simulation time. random_int uses a reproducible seed.
 - Placement IDs start at 1 in scene order. Deleting a placement changes subsequent initial IDs on the next play. Asset indices start at 0. next_id iterates live handles, ending at 0. A failed spawn returns 0.
 - pos and speed use axes 0, 1 and 2 and round to whole units. velocity sets voxels per second. kick adds velocity. teleport moves a body. set_asset changes its model, collision shape and join.
-- contact reads the previous physics step. Use 0 for any other body. strike takes local voxel coordinates and a radius. despawn removes a body.
+- contact reads the previous physics step. Use 0 for any other body. nearest_breakable finds a non-solid target within range. strike takes local voxel coordinates and a radius. despawn removes a body.
 - camera sets a world-space target. follow tracks a body at a local offset with 0–500 ms of horizontal look-ahead. label draws ASCII text with a 24-bit RGB color each frame.
 
 ## Build and release
