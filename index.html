@@ -17,7 +17,7 @@ a{color:#8ae2d3}main{flex:1;min-height:0;position:relative}canvas{width:100%;hei
 </header>
 <main><canvas id="studio"></canvas></main>
 <script type="module">
-import init,{launch,keys,load_game} from "./voxamatic.js?v=275bc706b12be983";
+import init,{launch,keys,load_game} from "./voxamatic.js?v=07ad11a6dfe870c6";
 const canvas=document.querySelector("canvas"), status=document.querySelector("span"), picker=document.querySelector("input"), header=document.querySelector("header");
 window.openVx=()=>picker.click();
 let held=0, playing=false, dirty=false;
@@ -28,7 +28,7 @@ window.downloadVx=bytes=>{
   setTimeout(()=>URL.revokeObjectURL(link.href),5000);
 };
 window.vxState=(active,changed,tick)=>{
-  playing=active;dirty=changed;
+  playing=active;dirty=changed;canvas.dataset.dirty=String(changed);
   canvas.dataset.ready="true";canvas.dataset.playing=String(active);canvas.dataset.tick=String(tick);
 };
 const codes=["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","ShiftLeft","Space","Enter","AltRight"];
