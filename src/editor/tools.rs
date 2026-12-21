@@ -58,6 +58,20 @@ impl Canvas {
             }
         }
     }
+    pub fn slice(&self, n: i32, axis: usize, layer: i32) {
+        let corners = [[0, 0], [n, 0], [n, n], [0, n]].map(|[u, v]| {
+            let mut point = [0.; 3];
+            point[axis] = layer as f32 + 0.5;
+            point[(axis + 1) % 3] = u as f32;
+            point[(axis + 2) % 3] = v as f32;
+            self.project(point)
+        });
+        self.painter.add(Shape::convex_polygon(
+            corners.to_vec(),
+            Color32::from_rgba_unmultiplied(97, 224, 194, 21),
+            (1.5, TEAL),
+        ));
+    }
     fn directions(&self) -> [Vec2; 3] {
         let [r, d, _] = self.view.basis();
         std::array::from_fn(|i| vec2(r[i], d[i]) * self.scale * self.view.zoom)

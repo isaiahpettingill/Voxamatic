@@ -22,15 +22,26 @@ fn coords(ui: &mut Ui, p: &mut Point) {
     });
 }
 fn material(ui: &mut Ui, j: &mut Join) {
-    ui.horizontal_wrapped(|ui| {
-        for k in [Join::Solid, Join::Chunk, Join::Slice, Join::Voxel] {
-            ui.selectable_value(j, k, format!("{k:?}"));
-        }
-    });
+    let width = (ui.available_width() - 8.) * 0.5;
+    for row in [[Join::Solid, Join::Chunk], [Join::Slice, Join::Voxel]] {
+        ui.horizontal(|ui| {
+            for k in row {
+                let active = k == *j;
+                let label = RichText::new(format!("{k:?}")).color(if active { TEAL } else { TEXT });
+                if ui
+                    .add_sized([width, 26.], Button::new(label).selected(active))
+                    .clicked()
+                {
+                    *j = k;
+                }
+            }
+        });
+    }
 }
 pub struct Studio {
     #[cfg(not(target_arch = "wasm32"))]
     pub updater: crate::update::Updater,
+    layers: Option<(Arc<Cells>, usize, TextureHandle)>,
     styled: bool,
     grid: bool,
     brush: u8,
@@ -97,6 +108,7 @@ impl Studio {
         Ok(Self {
             #[cfg(not(target_arch = "wasm32"))]
             updater: Default::default(),
+            layers: None,
             styled: false,
             grid: true,
             brush: 0,
@@ -275,9 +287,17 @@ impl Studio {
     }
     fn commit(&mut self, down: bool) {
         if self.scene != self.last {
-            match self.scene.compile() {
+            // Placement drags and metadata edits leave the compiled meshes intact.
+            let changed = self.scene.assets != self.last.assets;
+            let result = changed.then(|| self.scene.compile()).transpose();
+            match result {
                 Ok(cache) => {
-                    if self.scene.assets != self.last.assets {
+                    if let Some(mut cache) = cache {
+                        for (new, old) in cache.iter_mut().zip(&self.cache) {
+                            if new == old {
+                                *new = old.clone();
+                            }
+                        }
                         self.cache = cache;
                     }
                     if !self.editing {
@@ -288,7 +308,13 @@ impl Studio {
                     }
                     self.editing = down;
                     self.redo.clear();
-                    self.last = self.scene.clone();
+                    if changed {
+                        self.last = self.scene.clone();
+                    } else {
+                        self.last.objects.clone_from(&self.scene.objects);
+                        self.last.camera = self.scene.camera;
+                        self.last.meta.clone_from(&self.scene.meta);
+                    }
                     self.status = "Edited".into();
                 }
                 Err(err) => {
@@ -474,9 +500,13 @@ impl Studio {
                             {
                                 *slot = None;
                             }
+                            let (r, res) = ui.allocate_exact_size(vec2(w, 109.), Sense::click());
+                            if !ui.is_rect_visible(r) {
+                                continue;
+                            }
                             let (_, texture) = slot
                                 .get_or_insert_with(|| (cells.clone(), thumbnail(ui.ctx(), cells)));
-                            let (r, res) = ui.allocate_exact_size(vec2(w, 109.), Sense::click());
+
                             let active = i == self.asset;
                             let edge = if active {
                                 TEAL
@@ -538,7 +568,7 @@ impl Studio {
             section(ui, "PLACEMENT");
             ui.checkbox(&mut self.dynamic, "Dynamic body");
             ui.label(
-                RichText::new("Click an asset to stamp it. Double-click to edit voxels.")
+                RichText::new("Click to stamp. Hold Shift to use the surface height. Double-click an asset to edit it.")
                     .color(SOFT),
             );
             section(ui, "DISPLAY CENTER");
@@ -685,6 +715,84 @@ impl Studio {
             }
         }
     }
+    fn layer_strip(&mut self, ui: &mut Ui, n: i32) {
+        let cells = &self.cache[self.asset];
+        let axis = self.axis;
+        if self
+            .layers
+            .as_ref()
+            .is_none_or(|(old, a, _)| !Arc::ptr_eq(old, cells) || *a != axis)
+        {
+            // One atlas, eight slices per row, also fits the WebGL texture limit.
+            let mut img = ColorImage::new(
+                [(8 * n) as usize, (n * n / 8) as usize],
+                Color32::TRANSPARENT,
+            );
+            for (&[x, y, z], &[r, g, b]) in cells.iter() {
+                let (u, v, k) = match axis {
+                    0 => (z, n - 1 - y, x),
+                    1 => (x, z, y),
+                    _ => (x, n - 1 - y, z),
+                };
+                img[((k % 8 * n + u) as usize, (k / 8 * n + v) as usize)] =
+                    Color32::from_rgb(r, g, b);
+            }
+            self.layers = Some((
+                cells.clone(),
+                axis,
+                ui.ctx()
+                    .load_texture("layers", img, TextureOptions::NEAREST),
+            ));
+        }
+        let texture = self.layers.as_ref().unwrap().2.id();
+        section(ui, "LAYERS");
+        let width = ((ui.available_width() - 7. * 4.) / 8.).clamp(36., 58.);
+        ScrollArea::horizontal()
+            .id_salt(("layers", self.asset))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.;
+                    for k in 0..n {
+                        let (rect, res) =
+                            ui.allocate_exact_size(vec2(width, width + 17.), Sense::click());
+                        if res.clicked() {
+                            self.layer = k;
+                        }
+                        let active = k == self.layer;
+                        let col = if active {
+                            TEAL
+                        } else if res.hovered() {
+                            GOLD
+                        } else {
+                            SOFT
+                        };
+                        ui.painter()
+                            .rect_filled(rect, 3., if active { TILE } else { PANEL });
+                        let uv = Rect::from_min_size(
+                            pos2((k % 8) as f32 / 8., (k / 8) as f32 * 8. / n as f32),
+                            vec2(0.125, 8. / n as f32),
+                        );
+                        ui.painter().image(
+                            texture,
+                            Rect::from_min_size(rect.min + vec2(4., 4.), Vec2::splat(width - 8.)),
+                            uv,
+                            Color32::WHITE,
+                        );
+                        ui.painter().text(
+                            rect.center_bottom() - vec2(0., 10.),
+                            Align2::CENTER_CENTER,
+                            k,
+                            FontId::monospace(12.),
+                            col,
+                        );
+                        if active || res.hovered() {
+                            ui.painter()
+                                .rect_stroke(rect, 3., (1.5, col), StrokeKind::Inside);
+                        }
+                    }
+                });
+            });
+    }
     fn slice(&mut self, ui: &mut Ui) {
         let n = self.scene.assets[self.asset].size;
         self.layer = self.layer.clamp(0, n - 1);
@@ -694,9 +802,10 @@ impl Studio {
             }
             ui.add(Slider::new(&mut self.layer, 0..=n - 1).text("Slice"));
         });
+        let strip = ui.available_height() > 400.;
         let side = ui
             .available_width()
-            .min(ui.available_height() - 44.)
+            .min(ui.available_height() - if strip { 146. } else { 30. })
             .max(1.);
         let (rect, res) = ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
         let step = side / n as f32;
@@ -748,8 +857,18 @@ impl Studio {
                             .brush(p, (!erase && self.brush == 0).then_some(self.color));
                     }
                 }
-                ui.monospace(format!("{p:?}"));
+                ui.painter().text(
+                    rect.left_bottom() + vec2(1., 4.),
+                    Align2::LEFT_TOP,
+                    format!("{p:?}"),
+                    FontId::monospace(13.),
+                    SOFT,
+                );
             }
+        }
+        if strip {
+            ui.add_space(16.);
+            self.layer_strip(ui, n);
         }
     }
     fn viewport(&mut self, ui: &mut Ui, model: bool) {
@@ -789,7 +908,7 @@ impl Studio {
         if model {
             let n = self.scene.assets[self.asset].size as f32;
             view.center = [n * 0.5; 3];
-            view.zoom = (view.zoom * 64. / n).min(40.);
+            view.zoom = (view.zoom * 92. / n).min(90.);
         }
         let canvas = tools::Canvas {
             view,
@@ -835,6 +954,14 @@ impl Studio {
                     canvas.grid(self.plane, self.snap);
                 }
                 let pick = response.clicked() && !self.stamp;
+                let surface = self.stamp && ui.input(|i| i.modifiers.shift);
+                let ray = if pick {
+                    response.interact_pointer_pos()
+                } else if surface {
+                    response.hover_pos()
+                } else {
+                    None
+                };
                 let mut best = f32::NEG_INFINITY;
                 let mut selected = None;
                 for (i, o) in self.scene.objects.iter().enumerate() {
@@ -846,11 +973,8 @@ impl Studio {
                         self.selected == Some(i),
                         o.dynamic,
                     );
-                    if pick {
-                        if let Some(t) = draw.hit(
-                            start,
-                            (response.interact_pointer_pos().unwrap() - rect.center()) / scale,
-                        ) {
+                    if let Some(cursor) = ray {
+                        if let Some(t) = draw.hit(start, (cursor - rect.center()) / scale) {
                             if t > best {
                                 best = t;
                                 selected = Some(i);
@@ -867,10 +991,17 @@ impl Studio {
                 if self.stamp {
                     if let Some(cursor) = response.hover_pos() {
                         let d = (cursor - rect.center()) / scale;
+                        let height = if surface && best.is_finite() {
+                            let [_, down, eye] = view.basis();
+                            (view.center[1] + down[1] * d.y / view.zoom + eye[1] * best).round()
+                                as i32
+                        } else {
+                            self.plane
+                        };
                         let mut at = view
-                            .plane(W as f32 / 2. + d.x, H as f32 / 2. + d.y, self.plane as f32)
+                            .plane(W as f32 / 2. + d.x, H as f32 / 2. + d.y, height as f32)
                             .map(|v| ((v / self.snap as f32).floor() * self.snap as f32) as i32);
-                        at[1] = self.plane;
+                        at[1] = height;
                         let valid = !self
                             .scene
                             .objects
@@ -918,7 +1049,9 @@ impl Studio {
             return;
         }
         if model {
-            canvas.bounds([0; 3], self.scene.assets[self.asset].size, LINE);
+            let n = self.scene.assets[self.asset].size;
+            canvas.bounds([0; 3], n, LINE);
+            canvas.slice(n, self.axis, self.layer);
         } else if !self.stamp {
             canvas.transform(self, &response, ui);
         } else if let Some((at, valid)) = preview {
@@ -967,15 +1100,30 @@ impl Studio {
                 self.bar(ui);
                 ui.add_space(5.);
             });
-        TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(BASE).inner_margin(Margin::symmetric(12,6))).show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(TEAL,"192 × 112 × 192");
-                ui.separator();
-                ui.label(&self.status);
-                ui.separator();
-                ui.colored_label(SOFT,if self.playing(){"WASD  Move     Space  Jump     K  Break     L  Drop"}else if self.design{"Right-click  Erase     Right drag  Orbit preview     Wheel  Zoom"}else{"Right drag  Orbit     Middle drag  Pan     Wheel  Zoom     Shift  Fine move"});
+        let hint = if self.playing() {
+            "WASD  Move     Space  Jump     K  Break     L  Drop"
+        } else if self.design {
+            "Right-click  Erase     Right drag  Orbit preview     Wheel  Zoom"
+        } else if self.stamp {
+            "Click  Place     Shift  Surface height     Middle drag  Pan     Wheel  Zoom"
+        } else {
+            "Right drag  Orbit     Middle drag  Pan     Wheel  Zoom     Shift  Fine move"
+        };
+        TopBottomPanel::bottom("status")
+            .frame(
+                egui::Frame::new()
+                    .fill(BASE)
+                    .inner_margin(Margin::symmetric(12, 6)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(TEAL, "192 × 112 × 192");
+                    ui.separator();
+                    ui.label(&self.status);
+                    ui.separator();
+                    ui.colored_label(SOFT, hint);
+                });
             });
-        });
         if !self.playing() {
             SidePanel::left("library")
                 .default_width(216.)
@@ -1068,6 +1216,97 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pick_and_stack_on_visible_surface() {
+        let mut s = Studio::from_scene(Scene::sample()).unwrap();
+        let ctx = Context::default();
+        let [x, y, _] = s.world_view.project([18., 8., 8.]);
+        let pos = pos2(x + 10., y + 10.);
+        for stamp in [false, true] {
+            s.stamp = stamp;
+            for pressed in [None, Some(true), Some(false)] {
+                let mut input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(660., 436.))),
+                    modifiers: Modifiers {
+                        shift: stamp,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                input.events.push(Event::PointerMoved(pos));
+                if let Some(pressed) = pressed {
+                    input.events.push(Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: input.modifiers,
+                    });
+                }
+                let _ = ctx.run(input, |ctx| {
+                    CentralPanel::default()
+                        .frame(egui::Frame::new().inner_margin(10))
+                        .show(ctx, |ui| s.viewport(ui, false));
+                });
+            }
+            let object = &s.scene.objects[s.selected.unwrap()];
+            assert_eq!(object.asset, 1);
+            assert_eq!(object.at[1], if stamp { 8 } else { 0 });
+        }
+    }
+    #[test]
+    fn move_each_handle_and_undo() {
+        let mut s = Studio::from_scene(Scene::sample()).unwrap();
+        let ctx = Context::default();
+        let frame = |s: &mut Studio, events: Vec<Event>, shift: bool| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(660., 436.))),
+                events,
+                modifiers: Modifiers {
+                    shift,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                CentralPanel::default()
+                    .frame(egui::Frame::new().inner_margin(10))
+                    .show(ctx, |ui| s.viewport(ui, false));
+            });
+            s.commit(ctx.input(|i| i.pointer.any_down()));
+        };
+        frame(&mut s, vec![], false);
+        let initial = s.scene.objects[0].at;
+        let [x, y, _] = s.world_view.project(initial.map(|v| v as f32 + 4.));
+        let [r, d, _] = s.world_view.basis();
+        for axis in 0..3 {
+            let dir = vec2(r[axis], d[axis]) * s.world_view.zoom;
+            let pos = pos2(x + 10., y + 10.) + dir.normalized() * 66.;
+            let press = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(
+                &mut s,
+                vec![Event::PointerMoved(pos), press(pos, true)],
+                false,
+            );
+            assert_eq!(s.drag.map(|v| v.0), Some(axis));
+            frame(&mut s, vec![Event::PointerMoved(pos + dir * 7.)], false);
+            let mut expected = initial;
+            expected[axis] += 8;
+            assert_eq!(s.scene.objects[0].at, expected);
+            let end = pos + dir * 5.;
+            frame(&mut s, vec![Event::PointerMoved(end)], true);
+            frame(&mut s, vec![press(end, false)], false);
+            expected[axis] = initial[axis] + 5;
+            assert_eq!(s.scene.objects[0].at, expected);
+            s.history(true);
+            assert_eq!(s.scene.objects[0].at, initial);
+            s.selected = Some(0);
+        }
+    }
     use super::*;
     #[test]
     fn pointer_stamp_undo_redo_and_play() {
