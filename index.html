@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voxamatic Studio</title>
+<style>
+body{margin:0;background:#232735;color:#edeff7;font:15px system-ui;display:flex;flex-direction:column;height:100dvh}
+header{display:flex;padding:8px 14px;gap:16px;align-items:center;flex-wrap:wrap}
+button{background:#72e3c5;color:#12262b;border:0;border-radius:5px;font:inherit;font-weight:600;padding:6px 12px;cursor:pointer}
+a{color:#8ae2d3}main{flex:1;min-height:0;position:relative}canvas{width:100%;height:100%;position:absolute}
+</style>
+<header>
+<button disabled>Open .vxgame</button>
+<input hidden type="file" accept=".vxgame">
+<span role="status">Starting studio…</span>
+<a href="https://github.com/isaiahpettingill/Voxamatic">Source and SDKs</a>
+</header>
+<main><canvas id="studio"></canvas></main>
+<script type="module">
+import init,{launch,keys,load_game} from "./voxamatic.js";
+const canvas=document.querySelector("canvas"), status=document.querySelector("span"), picker=document.querySelector("input"), button=document.querySelector("button");
+let held=0, playing=false, dirty=false;
+window.downloadVx=bytes=>{
+  const link=document.createElement("a");
+  link.href=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
+  link.download="game.vxgame"; link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+};
+window.vxState=(active,changed)=>{playing=active;dirty=changed};
+const codes=["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","ShiftLeft","Space","Enter","AltRight"];
+try{
+  await init();await launch(canvas);
+  status.textContent="Play the demo · WASD move · Space jump · K break · L drop · Esc stop";
+  button.disabled=false;
+  button.onclick=()=>picker.click();
+  picker.onchange=async()=>{
+    const f=picker.files[0];picker.value="";
+    if(!f || (dirty&&!confirm("Discard unsaved changes?")))return;
+    try{
+      if(f.size>33554432)throw Error("Cartridge exceeds 32 MiB");
+      load_game(new Uint8Array(await f.arrayBuffer()));
+      status.textContent=f.name; canvas.focus();
+    }catch(e){status.textContent=String(e)}
+  };
+  for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
+    const i=codes.indexOf(e.code);
+    if(i>=0){
+      if(playing && document.activeElement===canvas)e.preventDefault();
+      held=event==="keydown"?held|(1<<i):held&~(1<<i);
+    }
+    keys(held,e.code==="Escape"&&event==="keydown");
+  },true);
+  window.addEventListener("blur",()=>keys(held=0,false));
+  window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
+}catch(e){status.textContent="Studio failed to start. "+e;console.error(e)}
+</script>
+</html>
