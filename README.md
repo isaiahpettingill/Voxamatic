@@ -1,0 +1,94 @@
+# Voxamatic
+
+A Rust voxel studio and game runtime. [Open Studio on GitHub Pages](https://isaiahpettingill.github.io/Voxamatic/) or [download a desktop release](https://github.com/isaiahpettingill/Voxamatic/releases/latest).
+
+## Play Pier
+
+Select **Play** or press F8. Walk to a crate and press K. Use L to drop a new crate, Space to jump, Left Shift to run, and Enter to reset the player. Escape returns to the unchanged scene. Right drag orbits the camera. Scroll to zoom. The Camera menu controls follow speed and optional whole-voxel movement.
+
+| Controller | Keyboard | Mask |
+|---|---|---|
+| Up, Left, Down, Right | W, A, S, D | 1, 2, 4, 8 |
+| X, Y, A, B | I, J, K, L | 16, 32, 64, 128 |
+| L1, R1 | Left Shift, Space | 256, 512 |
+| Start, Select | Enter, Right Alt | 1024, 2048 |
+
+The engine reads physical keys. The browser or OS can intercept reserved shortcuts.
+
+## Create a project
+
+Run the installed executable as `voxamatic`, or use `cargo run --release --` in its place. With no arguments, Studio opens the current project or creates a C starter under the home directory in `Voxamatic/Pier`.
+
+```sh
+voxamatic new Orchard
+voxamatic Orchard
+make -B -C Orchard
+voxamatic pack Orchard
+voxamatic Orchard/game.vxgame
+```
+
+**Edit source** uses the system file association. Set `VOXAMATIC_EDITOR` to an editor executable to override it. Compile in your terminal. Play reloads the WASM module from disk. The C template includes an initial build. The reference command uses Clang and wasm-ld. From the project directory run
+
+```sh
+clang --target=wasm32 -ffreestanding -nostdlib -Os -Isdk -Wl,--no-entry,--export=update,--export-if-defined=init,--allow-undefined -o game.wasm main.c
+```
+
+For Rust, run `voxamatic new OrchardRust rust`, install the target with `rustup target add wasm32-unknown-unknown`, then use `make -C OrchardRust`. Without Make, run `cargo build --release --target wasm32-unknown-unknown` in the Rust project and copy `target/wasm32-unknown-unknown/release/game.wasm` to the project root. The Rust example binds K to jump.
+
+### Manifest
+
+Only the models directory and the path to the build product are required in `manifest.json`. Paths are relative to the project. Studio writes editable models and placements to `models/scene.json`. A missing scene starts with one empty sprite. Optional fields select the source file and describe the game.
+
+```json
+{
+  "models": "models",
+  "wasm": "game.wasm",
+  "source": "main.c",
+  "title": "Orchard",
+  "author": "Your name",
+  "license": "MIT"
+}
+```
+
+Expand **Cartridge metadata** to change title, author, and license. **Save** writes the project. **Pack .vxgame** creates a ZIP archive named `game.vxgame` using the current scene. Add a custom `cover.png` at the project root or use the automatic view of the saved camera position. The web editor imports cartridges and downloads a cartridge on Save. Code compilation runs outside the browser.
+
+Format 1 uses four root files. The manifest stores the metadata, numeric format version, and entry, cover and scene filenames. The loader accepts up to 32 MiB of archive data and reads members in memory.
+
+| Member | Limit |
+|---|---|
+| manifest.json | 16 KiB |
+| game.wasm | 4 MiB |
+| cover.png | 4 MiB, up to 2048 × 2048 |
+| scene.json | 24 MiB |
+
+## Author a world
+
+1. Choose Sprite or Tile and 8³, 16³, 32³ or 64³. Select **New asset**.
+2. Paint on any X, Y or Z slice with the left mouse button. Erase with the right button. Orbit the 3D preview to check the result.
+3. Link earlier assets at integer offsets. Parts must fit inside the parent. Local paint covers the linked geometry. Erase it to reveal the source. Changes to a source propagate to every placement.
+4. Select **World**, set the work plane height and snap interval, and click in Stamp mode. Use middle drag to pan. Select a placement to move it, focus it, or change its physics. Clear placements keeps the library. Undo restores the previous scene.
+5. Each placement can be fixed or dynamic. Solid holds the model together. Chunk detaches 4³ regions, Slice detaches horizontal layers and Voxel detaches individual cells. A script calls strike to apply damage. Detached groups become solid bodies. A strike over 512 pieces or the 4096-body simulation limit fails without changing the object.
+
+The world has no wall at the display edge. Rapier uses floating-point coordinates, so precision decreases far from the origin. Y is up. Dynamic bodies translate with locked rotation and continuous collision detection. The display clips to 192 × 112 × 192 voxels centered on the camera. Wgpu draws merged boxes with depth testing, directional light, edge highlights, distance haze and contact shadows for up to eight dynamic bodies. Browsers can use WebGPU or WebGL2. The 640 × 416 coordinate system sets the projection and HUD layout. The GPU rasterizes at the viewport resolution.
+
+## Write a cartridge
+
+See [the C header](sdk/vox.h), [Rust SDK](sdk/rust/src/lib.rs), [C demo](examples/pier.c), and [Rust demo](sdk/rust/examples/hop.rs). Export a zero-argument update function with no return value. Optional init runs once. The only host import is env.vox, with six i32 arguments (opcode and five operands) and one i32 result. No WASI imports are available. Each simulation tick calls update before advancing physics by 1/60 second. The guest has 16 MiB of memory, a one-million-unit execution budget per tick, and a weighted host-call budget.
+
+- held and pressed return button masks. ticks measures simulation time. random_int uses a reproducible seed.
+- Placement IDs start at 1 in scene order. Deleting a placement changes subsequent initial IDs on the next play. Asset indices start at 0. next_id iterates live handles, ending at 0. A failed spawn returns 0.
+- pos and speed use axes 0, 1 and 2 and round to whole units. velocity sets voxels per second. kick adds velocity. teleport moves a body. set_asset changes its model, collision shape and join.
+- contact reads the previous physics step. Use 0 for any other body. strike takes local voxel coordinates and a radius. despawn removes a body.
+- camera sets a world-space target. follow tracks a body at a local offset with 0–500 ms of horizontal look-ahead. label draws ASCII text with a 24-bit RGB color each frame.
+
+## Build and release
+
+Use stable Rust with Cargo and a graphics driver. Run `cargo test --workspace --release --locked` and `cargo run --release`. For the browser install the wasm32 target and `cargo install wasm-bindgen-cli --version 0.2.130 --locked`, then run `bash packaging/web.sh`. Serve `target/site` over HTTPS or localhost.
+
+Linux builds include an AppImage desktop entry, icon, AppStream metadata and a cartridge MIME definition. The desktop integration tool determines whether it registers custom MIME types. The Windows NSIS installer registers the file type per user. Projects remain in the user's files after uninstall.
+
+Each push to main publishes a version based on the workflow run number after all three build jobs pass. A rerun preserves the original release. CI publishes package checksums and GitHub build provenance. The updater in CI-built desktop packages checks GitHub Releases at startup. Use **Help → Check for updates** for a manual check. It verifies the size and SHA-256 reported by GitHub and requires confirmation before restart. It does not verify an independent publisher signature. Linux self-replacement requires a writable AppImage. Other Linux installations use the release link. Windows starts the per-user installer. Web deployments update through Pages.
+
+## License
+
+The engine, SDKs and examples use [0BSD](LICENSE). Choose a separate license for each game. The license field starts empty.

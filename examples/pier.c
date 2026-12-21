@@ -25,5 +25,5 @@ void update(void) {
         }
     }
     if (taps & B) spawn(1,x+10,y+12,z,1);
-    camera(x+4,y+5,z+4);
+    follow(1,4,5,4,110);
 }

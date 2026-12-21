@@ -64,6 +64,18 @@ jobs:
           rustup target add wasm32-unknown-unknown
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
           bash packaging/web.sh
+      - name: Smoke test web editor and game
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pw"
+          source "$RUNNER_TEMP/pw/bin/activate"
+          python -m pip install playwright
+          python -m playwright install chromium
+          python packaging/smoke.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-screen
+          path: target/studio.png
       - uses: actions/upload-pages-artifact@v3
         with:
           path: target/site

@@ -224,3 +224,28 @@ impl CallbackTrait for Draw {
         pass.draw(0..18, 0..self.instances.len() as u32);
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn merging_preserves_holes_and_colors() {
+        let mut cells = Cells::new();
+        for x in 0..8 {
+            for z in 0..8 {
+                cells.insert([x, 0, z], [1, 2, 3]);
+            }
+        }
+        assert_eq!(merge(&cells).len(), 1);
+        cells.remove(&[0; 3]);
+        cells.insert([3, 0, 3], [5, 4, 6]);
+        let mesh = merge(&cells);
+        assert!(mesh.len() > 1);
+        assert_eq!(
+            mesh.iter()
+                .map(|b| b.size.iter().product::<f32>())
+                .sum::<f32>(),
+            63.
+        );
+        assert_eq!(mesh.iter().filter(|b| b.color[0] == 5).count(), 1);
+    }
+}

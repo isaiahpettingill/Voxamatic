@@ -76,3 +76,7 @@ pub fn label(mut x: i32, y: i32, text: &str, rgb: i32) {
         x = x.saturating_add(9);
     }
 }
+/// Follow the body at a local offset and look ahead along horizontal motion.
+pub fn follow(id: i32, x: i32, y: i32, z: i32, lead_ms: i32) -> i32 {
+    unsafe { vox(17, id, x, y, z, lead_ms) }
+}

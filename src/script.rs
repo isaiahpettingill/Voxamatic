@@ -74,6 +74,20 @@ impl State {
                 });
                 1
             }
+            17 => {
+                let Some(body) = w.entities.get(&a) else {
+                    return 0;
+                };
+                let p = w.position(body);
+                let vel = w.velocity(a).unwrap();
+                let lead = e.clamp(0, 500) as f32 / 1000.;
+                w.camera = [
+                    p[0] + b as f32 + lead * vel[0],
+                    p[1] + c as f32,
+                    p[2] + d as f32 + lead * vel[2],
+                ];
+                1
+            }
             _ => 0,
         }
     }

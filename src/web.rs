@@ -6,7 +6,7 @@ extern "C" {
     #[wasm_bindgen(js_name=downloadVx)]
     pub fn download(bytes: &[u8]);
     #[wasm_bindgen(js_name=vxState)]
-    fn state(playing: bool, dirty: bool);
+    fn state(playing: bool, dirty: bool, tick: u32);
 }
 #[derive(Default)]
 struct Input {
@@ -45,7 +45,7 @@ impl eframe::App for Studio {
             self.edges |= std::mem::take(&mut v.edges);
         });
         self.ui(ctx);
-        state(self.playing(), self.dirty());
+        state(self.playing(), self.dirty(), self.tick());
         if self.playing() {
             ctx.request_repaint();
         } else {

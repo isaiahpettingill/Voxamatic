@@ -206,6 +206,9 @@ impl Studio {
         }
         Ok(format!("Exported {}", self.path.display()))
     }
+    pub fn tick(&self) -> u32 {
+        self.game.as_ref().map_or(0, |g| g.world().tick)
+    }
     pub fn playing(&self) -> bool {
         self.game.is_some()
     }
@@ -753,6 +756,13 @@ impl Studio {
         }
     }
     pub fn ui(&mut self, ctx: &Context) {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F8)) {
+            if self.playing() {
+                self.stop()
+            } else if let Err(e) = self.start() {
+                self.status = e.to_string();
+            }
+        }
         if let Err(e) = self.advance() {
             self.stop();
             self.status = format!("Script error  /  {e}");
@@ -818,7 +828,9 @@ impl Studio {
                 });
             });
         }
-        self.commit(ctx.input(|i| i.pointer.any_down()));
+        if !self.playing() {
+            self.commit(ctx.input(|i| i.pointer.any_down()));
+        }
     }
 }
 
