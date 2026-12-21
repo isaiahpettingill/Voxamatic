@@ -128,3 +128,43 @@ fn screen_plane_round_trip() {
     let q = v.plane(p[0], p[1], -4.);
     assert!((q[0] - 14.).abs() < 0.001 && (q[2] - 37.).abs() < 0.001);
 }
+#[test]
+fn validate_shader() {
+    let module = naga::front::wgsl::parse_str(include_str!("../src/voxel.wgsl")).unwrap();
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap();
+}
+#[test]
+fn cartridge_round_trip() {
+    use voxamatic::cartridge::*;
+    let mut scene = Scene::sample();
+    scene.meta = Metadata {
+        title: "Test cart".into(),
+        author: "Maker".into(),
+        license: "MIT".into(),
+    };
+    let cover = preview(&scene).unwrap();
+    let code = include_bytes!("../examples/pier.wasm");
+    let bytes = Cartridge::pack(&scene, code, &cover).unwrap();
+    let game = Cartridge::read(&bytes).unwrap();
+    assert_eq!(scene, game.scene);
+    assert_eq!(game.wasm, code);
+    assert_eq!(game.cover, cover);
+    assert!(Cartridge::read(&bytes[..bytes.len() / 2]).is_err());
+    assert!(Cartridge::pack(&scene, code, b"invalid").is_err());
+}
+#[test]
+fn smooth_and_snap() {
+    let mut scene = block(8, Join::Solid);
+    scene.objects[0].dynamic = true;
+    let mut w = World::new(&scene).unwrap();
+    w.motion(1, [24., 0., 0.], false);
+    w.step();
+    let e = &w.entities[&1];
+    assert!((w.visible_position(e, 0.5, false)[0] - 0.2).abs() < 0.001);
+    assert_eq!(w.visible_position(e, 0.5, true)[0], 0.);
+}

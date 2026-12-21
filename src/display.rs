@@ -4,7 +4,7 @@ use crate::model::*;
 use egui::{Color32, ColorImage};
 pub const W: usize = 640;
 pub const H: usize = 416;
-pub const VOLUME: Point = [128, 80, 128];
+pub const VOLUME: Point = [192, 112, 192];
 #[derive(Clone, Copy)]
 pub struct View {
     pub center: [f32; 3],
@@ -23,7 +23,7 @@ impl Default for View {
     }
 }
 impl View {
-    fn basis(&self) -> [[f32; 3]; 3] {
+    pub(crate) fn basis(&self) -> [[f32; 3]; 3] {
         let (s, c) = self.yaw.sin_cos();
         let (u, v) = self.pitch.sin_cos();
         [[c, 0., -s], [s * u, -v, c * u], [s * v, u, c * v]]

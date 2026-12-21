@@ -1,11 +1,13 @@
 name: Build and publish
 on:
   push:
-    branches: [main, engine/voxel-studio]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  VOXAMATIC_VERSION: 0.1.${{ github.run_number }}
 jobs:
   linux:
     runs-on: ubuntu-22.04
@@ -13,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld desktop-file-utils xvfb libgl1-mesa-dri
+          sudo apt-get install -y imagemagick libxkbcommon-x11-0 mesa-vulkan-drivers clang lld desktop-file-utils xvfb libgl1-mesa-dri
           rustup target add wasm32-unknown-unknown
       - run: |
           cargo fmt --all --check
@@ -85,6 +87,8 @@ jobs:
     needs: [linux, windows, web]
     permissions:
       contents: write
+      attestations: write
+      id-token: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -92,12 +96,15 @@ jobs:
           pattern: '*-x64'
           merge-multiple: true
           path: dist
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/*
       - run: |
           cd dist
           sha256sum *.exe *.AppImage *.vxgame > SHA256SUMS
-          tag="v0.1.${GITHUB_RUN_NUMBER}"
+          tag="v${VOXAMATIC_VERSION}"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber ./*
+            echo "Preserving published release $tag"
           else
             gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --generate-notes ./*
           fi

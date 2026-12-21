@@ -10,7 +10,10 @@ install -Dm644 packaging/*.metainfo.xml -t "$app/usr/share/metainfo/"
 ln -sfn usr/bin/voxamatic "$app/AppRun"
 ln -sfn usr/share/applications/voxamatic.desktop "$app/voxamatic.desktop"
 ln -sfn usr/share/icons/hicolor/scalable/apps/voxamatic.svg "$app/voxamatic.svg"
-ln -sfn voxamatic.svg "$app/.DirIcon"
+mkdir -p "$app/usr/share/icons/hicolor/256x256/apps"
+convert -background none -density 384 packaging/voxamatic.svg -resize 256x256 "$app/usr/share/icons/hicolor/256x256/apps/voxamatic.png"
+ln -sfn usr/share/icons/hicolor/256x256/apps/voxamatic.png "$app/voxamatic.png"
+ln -sfn voxamatic.png "$app/.DirIcon"
 desktop-file-validate "$app/voxamatic.desktop"
 if [[ -z "${APPIMAGETOOL:-}" ]]; then
   APPIMAGETOOL=target/appimagetool

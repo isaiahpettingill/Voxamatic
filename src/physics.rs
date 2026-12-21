@@ -13,6 +13,7 @@ pub struct Entity {
     pub cells: Arc<Cells>,
     pub join: Join,
     pub asset: usize,
+    previous: [f32; 3],
     handle: RigidBodyHandle,
 }
 #[derive(Default)]
@@ -98,6 +99,7 @@ impl World {
                 cells,
                 asset,
                 join: join.unwrap_or(default),
+                previous: [0.; 3],
                 handle: RigidBodyHandle::invalid(),
             },
             shape,
@@ -109,6 +111,7 @@ impl World {
         if self.entities.len() >= MAX_BODIES || self.next == i32::MAX {
             return 0;
         }
+        e.previous = at;
         self.next += 1;
         let body = if dynamic {
             RigidBodyBuilder::dynamic()
@@ -259,6 +262,7 @@ impl World {
                     asset,
                     cells: Arc::new(cells),
                     join: Join::Solid,
+                    previous: [0.; 3],
                     handle: RigidBodyHandle::invalid(),
                 },
                 shape,
@@ -277,7 +281,20 @@ impl World {
         }
         count
     }
+    pub fn visible_position(&self, e: &Entity, alpha: f32, snap: bool) -> [f32; 3] {
+        let p = self.position(e);
+        if snap {
+            return p.map(f32::round);
+        }
+        std::array::from_fn(|i| e.previous[i] + (p[i] - e.previous[i]) * alpha)
+    }
+    pub fn dynamic(&self, e: &Entity) -> bool {
+        self.bodies[e.handle].is_dynamic()
+    }
     pub fn step(&mut self) {
+        for e in self.entities.values_mut() {
+            e.previous = (*self.bodies[e.handle].translation()).into();
+        }
         let params = IntegrationParameters {
             dt: 1. / HZ as f32,
             length_unit: 8.,

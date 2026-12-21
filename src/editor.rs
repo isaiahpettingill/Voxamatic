@@ -26,6 +26,8 @@ fn material(ui: &mut Ui, j: &mut Join) {
     });
 }
 pub struct Studio {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub updater: crate::update::Updater,
     scene: Scene,
     path: PathBuf,
     #[cfg(not(target_arch = "wasm32"))]
@@ -56,7 +58,10 @@ pub struct Studio {
     plane: i32,
     world_view: View,
     model_view: View,
-    texture: Option<TextureHandle>,
+    gpu: crate::gpu::Cache,
+    play_view: View,
+    snap_motion: bool,
+    follow_speed: f32,
     game: Option<Game>,
     pub keys: i32,
     pub edges: i32,
@@ -82,6 +87,8 @@ impl Studio {
     pub fn from_scene(scene: Scene) -> anyhow::Result<Self> {
         let cache = scene.compile()?;
         Ok(Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            updater: Default::default(),
             world_view: View {
                 center: scene.camera.map(|v| v as f32),
                 ..Default::default()
@@ -115,7 +122,10 @@ impl Studio {
             offset: [0; 3],
             snap: 8,
             plane: 0,
-            texture: None,
+            gpu: Default::default(),
+            play_view: View::default(),
+            snap_motion: false,
+            follow_speed: 9.,
             game: None,
             keys: 0,
             edges: 0,
@@ -209,6 +219,11 @@ impl Studio {
         self.game = Some(Game::new(&self.scene, &bytes)?);
         self.edges = 0;
         self.elapsed = 0.;
+        self.play_view = View {
+            center: self.scene.camera.map(|v| v as f32),
+            zoom: 4.6,
+            ..Default::default()
+        };
         self.clock = Instant::now();
         self.status = "Running   /   Esc to stop".into();
         Ok(())
@@ -269,11 +284,29 @@ impl Studio {
     fn bar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(TEAL, RichText::new("VOXAMATIC").strong().size(19.));
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let blocked = self.dirty() || self.playing();
+                self.quit |= self.updater.ui(ui, blocked);
+            }
             ui.separator();
             if self.playing() {
                 if ui.button("Stop   Esc").clicked() {
                     self.stop();
                 }
+                ui.menu_button("Camera", |ui| {
+                    ui.checkbox(&mut self.snap_motion, "Snap bodies to voxels");
+                    ui.add(Slider::new(&mut self.follow_speed, 2.0..=22.).text("Follow speed"));
+                    ui.add(Slider::new(&mut self.play_view.zoom, 1.0..=12.).text("Zoom"));
+                    ui.label("Right drag to orbit. Scroll to zoom.");
+                    if ui.button("Reset camera").clicked() {
+                        self.play_view = View {
+                            center: self.play_view.center,
+                            zoom: 4.6,
+                            ..Default::default()
+                        };
+                    }
+                });
                 ui.label(&self.scene.meta.title);
                 ui.label(&self.scene.meta.author);
                 ui.label(&self.scene.meta.license);
@@ -582,12 +615,14 @@ impl Studio {
         let (rect, response) =
             ui.allocate_exact_size(vec2(W as f32, H as f32) * scale, Sense::click_and_drag());
         let playing = self.playing();
-        let v = if model {
+        let v = if playing {
+            &mut self.play_view
+        } else if model {
             &mut self.model_view
         } else {
             &mut self.world_view
         };
-        if !playing {
+        {
             if response.dragged_by(PointerButton::Secondary) {
                 let delta = response.drag_delta();
                 v.yaw += delta.x * 0.012;
@@ -597,7 +632,7 @@ impl Studio {
                 v.zoom =
                     (v.zoom * (ui.input(|i| i.smooth_scroll_delta.y) * 0.003).exp()).clamp(1., 12.);
             }
-            if !model && response.dragged_by(PointerButton::Middle) {
+            if !model && !playing && response.dragged_by(PointerButton::Middle) {
                 let d = response.drag_delta() / scale;
                 v.center = v.plane(W as f32 * 0.5 - d.x, H as f32 * 0.5 - d.y, v.center[1]);
             }
@@ -608,47 +643,50 @@ impl Studio {
             view.center = [n * 0.5; 3];
             view.zoom = (view.zoom * 64. / n).min(40.);
         }
-        if let Some(g) = &self.game {
-            view = View {
-                center: g.world().camera,
-                ..Default::default()
-            };
-        }
-        let mut frame = Frame::new(view);
+        let mut draw;
         if let Some(g) = &self.game {
             let w = g.world();
-            for (&id, e) in &w.entities {
-                frame.draw(&e.cells, w.position(e), id as usize, false);
+            let dt = ui.input(|i| i.unstable_dt.min(0.1));
+            for i in 0..3 {
+                let delta = w.camera[i] - v.center[i];
+                let speed = if i == 1 {
+                    self.follow_speed * 0.62
+                } else {
+                    self.follow_speed
+                };
+                v.center[i] += if delta.abs() > 72. {
+                    delta
+                } else {
+                    delta * (1. - (-dt * speed).exp())
+                };
             }
-        } else if model {
-            frame.draw(&self.cache[self.asset], [0.; 3], 1, false);
+            view = *v;
+            draw = self.gpu.begin(view);
+            for e in w.entities.values() {
+                let pos = w.visible_position(e, self.elapsed as f32, self.snap_motion);
+                self.gpu.add(&mut draw, &e.cells, pos, false, w.dynamic(e));
+            }
         } else {
-            for (i, o) in self.scene.objects.iter().enumerate() {
-                frame.draw(
-                    &self.cache[o.asset],
-                    o.at.map(|v| v as f32),
-                    i + 1,
-                    self.selected == Some(i),
-                );
+            draw = self.gpu.begin(view);
+            if model {
+                self.gpu
+                    .add(&mut draw, &self.cache[self.asset], [0.; 3], false, false);
+            } else {
+                for (i, o) in self.scene.objects.iter().enumerate() {
+                    self.gpu.add(
+                        &mut draw,
+                        &self.cache[o.asset],
+                        o.at.map(|v| v as f32),
+                        self.selected == Some(i),
+                        o.dynamic,
+                    );
+                }
             }
         }
-        let tex = if let Some(t) = &mut self.texture {
-            t.set(frame.image, TextureOptions::NEAREST);
-            t.id()
-        } else {
-            let t = ui
-                .ctx()
-                .load_texture("volume", frame.image, TextureOptions::NEAREST);
-            let id = t.id();
-            self.texture = Some(t);
-            id
-        };
-        ui.painter().image(
-            tex,
-            rect,
-            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-            Color32::WHITE,
-        );
+        ui.painter()
+            .rect_filled(rect, 0., Color32::from_rgb(32, 40, 61));
+        ui.painter()
+            .add(egui_wgpu::Callback::new_paint_callback(rect, draw));
         if let Some(g) = &self.game {
             let painter = ui.painter().with_clip_rect(rect);
             for glyph in g.hud() {
@@ -706,6 +744,10 @@ impl Studio {
                 }
             } else if response.clicked() {
                 let i = (p.y as usize).min(H - 1) * W + (p.x as usize).min(W - 1);
+                let mut frame = Frame::new(view);
+                for (j, o) in self.scene.objects.iter().enumerate() {
+                    frame.draw(&self.cache[o.asset], o.at.map(|v| v as f32), j + 1, false);
+                }
                 self.selected = frame.ids[i].checked_sub(1);
             }
         }
@@ -722,7 +764,7 @@ impl Studio {
         });
         TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(TEAL, "128 × 80 × 128");
+                ui.colored_label(TEAL, "192 × 112 × 192");
                 ui.separator();
                 ui.label(format!(
                     "{} assets    {} placements",

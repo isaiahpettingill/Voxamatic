@@ -46,11 +46,11 @@ impl eframe::App for Studio {
         });
         self.ui(ctx);
         state(self.playing(), self.dirty());
-        ctx.request_repaint_after(std::time::Duration::from_millis(if self.playing() {
-            16
+        if self.playing() {
+            ctx.request_repaint();
         } else {
-            60
-        }));
+            ctx.request_repaint_after(std::time::Duration::from_millis(60));
+        }
     }
 }
 #[wasm_bindgen]
@@ -58,8 +58,14 @@ pub async fn launch(canvas: web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
     eframe::WebRunner::new()
         .start(
             canvas,
-            Default::default(),
-            Box::new(|_| Ok(Box::new(Studio::from_scene(Scene::sample())?))),
+            eframe::WebOptions {
+                depth_buffer: 24,
+                ..Default::default()
+            },
+            Box::new(|cc| {
+                crate::gpu::setup(cc.wgpu_render_state.as_ref().unwrap());
+                Ok(Box::new(Studio::from_scene(Scene::sample())?))
+            }),
         )
         .await
 }

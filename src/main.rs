@@ -1,14 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
-use glutin::{
-    config::ConfigTemplateBuilder,
-    context::{ContextAttributesBuilder, PossiblyCurrentContext},
-    display::GetGlDisplay,
-    prelude::*,
-    surface::{Surface, SwapInterval, WindowSurface},
-};
-use glutin_winit::{DisplayBuilder, GlWindow};
+use egui::ViewportId;
 use std::{
-    ffi::CString,
     num::NonZeroU32,
     sync::Arc,
     time::{Duration, Instant},
@@ -20,7 +12,6 @@ use winit::{
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
-    raw_window_handle::HasWindowHandle,
     window::{Window, WindowId},
 };
 
@@ -34,64 +25,40 @@ fn mask(code: KeyCode) -> i32 {
     .map_or(0, |i| 1 << i)
 }
 struct Desktop {
-    gui: egui_glow::EguiGlow,
-    context: PossiblyCurrentContext,
-    surface: Surface<WindowSurface>,
-    window: Window,
+    gui: egui_winit::State,
+    painter: egui_wgpu::winit::Painter,
+    window: Arc<Window>,
 }
 impl Desktop {
     fn open(events: &ActiveEventLoop) -> Self {
         let attr = Window::default_attributes()
             .with_title("Voxamatic   /   Studio")
             .with_inner_size(winit::dpi::LogicalSize::new(1220, 780));
-        let (window, config) = DisplayBuilder::new()
-            .with_window_attributes(Some(attr))
-            .build(
-                events,
-                ConfigTemplateBuilder::new().with_depth_size(0),
-                |mut c| c.next().expect("OpenGL config"),
-            )
-            .expect("OpenGL display");
-        let window = window.unwrap();
-        let display = config.display();
-        let attrs =
-            ContextAttributesBuilder::new().build(Some(window.window_handle().unwrap().as_raw()));
-        let surface_attrs = window.build_surface_attributes(Default::default()).unwrap();
-        // The owned window outlives its surface. All GL operations run on this thread.
-        let (surface, context) = unsafe {
-            (
-                display
-                    .create_window_surface(&config, &surface_attrs)
-                    .unwrap(),
-                display.create_context(&config, &attrs).unwrap(),
-            )
-        };
-        let context = context.make_current(&surface).unwrap();
-        let _ = surface.set_swap_interval(&context, SwapInterval::Wait(NonZeroU32::MIN));
-        // Resolve symbols only after making this display's context current.
-        let gl = unsafe {
-            egui_glow::glow::Context::from_loader_function(|s| {
-                display.get_proc_address(&CString::new(s).unwrap())
-            })
-        };
-        let gui = egui_glow::EguiGlow::new(
-            events,
-            Arc::new(gl),
-            None,
+        let window = Arc::new(events.create_window(attr).unwrap());
+        let ctx = egui::Context::default();
+        let gui = egui_winit::State::new(
+            ctx.clone(),
+            ViewportId::ROOT,
+            &*window,
             Some(window.scale_factor() as f32),
-            false,
+            window.theme(),
+            None,
         );
+        let mut painter = pollster::block_on(egui_wgpu::winit::Painter::new(
+            ctx,
+            Default::default(),
+            1,
+            Some(wgpu::TextureFormat::Depth24Plus),
+            false,
+            false,
+        ));
+        pollster::block_on(painter.set_window(ViewportId::ROOT, Some(window.clone()))).unwrap();
+        voxamatic::gpu::setup(&painter.render_state().unwrap());
         Self {
             gui,
+            painter,
             window,
-            surface,
-            context,
         }
-    }
-}
-impl Drop for Desktop {
-    fn drop(&mut self) {
-        self.gui.destroy();
     }
 }
 struct App {
@@ -128,7 +95,13 @@ impl ApplicationHandler for App {
         }
         match event {
             WindowEvent::CloseRequested => self.studio.request_close(),
-            WindowEvent::Resized(_) => d.window.resize_surface(&d.surface, &d.context),
+            WindowEvent::Resized(size) => {
+                if let (Some(w), Some(h)) =
+                    (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
+                {
+                    d.painter.on_window_resized(ViewportId::ROOT, w, h)
+                }
+            }
             WindowEvent::Focused(false) => {
                 self.studio.keys = 0;
                 self.studio.edges = 0;
@@ -150,9 +123,22 @@ impl ApplicationHandler for App {
                 if d.window.inner_size().width == 0 || d.window.inner_size().height == 0 {
                     return;
                 }
-                d.gui.run(&d.window, |ctx| self.studio.ui(ctx));
-                d.gui.paint(&d.window);
-                d.surface.swap_buffers(&d.context).expect("present frame");
+                let input = d.gui.take_egui_input(&d.window);
+                let ctx = d.gui.egui_ctx().clone();
+                let out = ctx.run(input, |ctx| self.studio.ui(ctx));
+                d.gui.handle_platform_output(&d.window, out.platform_output);
+                let shapes = ctx.tessellate(out.shapes, out.pixels_per_point);
+                d.painter.paint_and_update_textures(
+                    ViewportId::ROOT,
+                    out.pixels_per_point,
+                    [0.1, 0.12, 0.17, 1.],
+                    &shapes,
+                    &out.textures_delta,
+                    vec![],
+                );
+                if self.studio.playing() {
+                    d.window.request_redraw();
+                }
                 if self.smoke {
                     events.exit()
                 }
@@ -227,6 +213,9 @@ fn main() -> anyhow::Result<()> {
             Studio::project(Project::load(&root)?)?
         }
     };
+    if option_env!("VOXAMATIC_VERSION").is_some() && first != Some("--smoke") {
+        studio.updater.check();
+    }
     if first == Some("--smoke") {
         studio.status = "Testing first frame".into();
     }
