@@ -169,6 +169,27 @@ impl World {
                     .is_some_and(|b| other == 0 || self.bodies[b].user_data == other as u128)
         })
     }
+    pub fn teleport(&mut self, id: i32, at: Point) -> bool {
+        let Some(e) = self.entities.get(&id) else {
+            return false;
+        };
+        self.bodies[e.handle].set_translation(at.map(|v| v as f32).into(), true);
+        true
+    }
+    pub fn set_asset(&mut self, id: i32, asset: usize) -> bool {
+        let Some((cells, Some(shape), join)) = self.templates.get(asset).cloned() else {
+            return false;
+        };
+        let Some(e) = self.entities.get_mut(&id) else {
+            return false;
+        };
+        e.cells = cells;
+        e.asset = asset;
+        e.join = join;
+        self.colliders[self.bodies[e.handle].colliders()[0]].set_shape(shape);
+        self.bodies[e.handle].wake_up(true);
+        true
+    }
     pub fn remove(&mut self, id: i32) -> bool {
         let Some(e) = self.entities.remove(&id) else {
             return false;

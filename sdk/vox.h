@@ -19,4 +19,9 @@ static inline int contact(int id,int other){return vox(10,id,other,0,0,0);}
 static inline int random_int(void){return vox(11,0,0,0,0,0);}
 static inline int speed(int id,int axis){return vox(12,id,axis,0,0,0);}
 static inline int next_id(int after){return vox(13,after,0,0,0,0);}
+static inline int teleport(int id,int x,int y,int z){return vox(14,id,x,y,z,0);}
+static inline int set_asset(int id,int model){return vox(15,id,model,0,0,0);}
+static inline void label(int x,int y,const char *text,int rgb){
+    while (*text) { vox(16,x,y,*text++,rgb,0); x+=9; }
+}
 #endif

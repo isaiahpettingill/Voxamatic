@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.isaiahpettingill.Voxamatic</id>
+  <metadata_license>0BSD</metadata_license>
+  <project_license>0BSD</project_license>
+  <name>Voxamatic</name>
+  <summary>Build and play voxel cartridges</summary>
+  <description><p>Paint voxel models, compose tiles, and run WebAssembly games in a simulated volumetric display.</p></description>
+  <launchable type="desktop-id">voxamatic.desktop</launchable>
+  <url type="homepage">https://github.com/isaiahpettingill/Voxamatic</url>
+  <provides><binary>voxamatic</binary><mediatype>application/x-vxgame</mediatype></provides>
+  <content_rating type="oars-1.1"/>
+</component>

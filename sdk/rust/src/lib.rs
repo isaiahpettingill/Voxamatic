@@ -62,3 +62,17 @@ pub fn speed(id: i32, axis: i32) -> i32 {
 pub fn next_id(after: i32) -> i32 {
     unsafe { vox(13, after, 0, 0, 0, 0) }
 }
+pub fn teleport(id: i32, x: i32, y: i32, z: i32) -> i32 {
+    unsafe { vox(14, id, x, y, z, 0) }
+}
+pub fn set_asset(id: i32, model: i32) -> i32 {
+    unsafe { vox(15, id, model, 0, 0, 0) }
+}
+pub fn label(mut x: i32, y: i32, text: &str, rgb: i32) {
+    for ch in text.bytes() {
+        unsafe {
+            vox(16, x, y, ch as i32, rgb, 0);
+        }
+        x = x.saturating_add(9);
+    }
+}

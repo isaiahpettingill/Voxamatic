@@ -17,6 +17,7 @@ fn block(n: i32, join: Join) -> Scene {
             join,
         }],
         camera: [0; 3],
+        meta: Default::default(),
     }
 }
 #[test]

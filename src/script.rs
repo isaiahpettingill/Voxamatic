@@ -3,7 +3,14 @@ use anyhow::{ensure, Result};
 use wasmi::{
     Caller, Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc,
 };
+pub struct Glyph {
+    pub x: i32,
+    pub y: i32,
+    pub ch: char,
+    pub rgb: [u8; 3],
+}
 struct State {
+    hud: Vec<Glyph>,
     world: World,
     limits: StoreLimits,
     held: i32,
@@ -14,8 +21,8 @@ struct State {
 impl State {
     fn call(&mut self, op: i32, a: i32, b: i32, c: i32, d: i32, e: i32) -> i32 {
         self.cost -= match op {
-            6 | 7 => 128,
-            8 => 2048,
+            6 | 7 | 15 => 128,
+            8 => 1536,
             _ => 1,
         };
         if self.cost < 0 {
@@ -56,6 +63,17 @@ impl State {
                 .range((std::ops::Bound::Excluded(a), std::ops::Bound::Unbounded))
                 .next()
                 .map_or(0, |(&id, _)| id),
+            14 => w.teleport(a, [b, c, d]) as i32,
+            15 => w.set_asset(a, b as usize) as i32,
+            16 if self.hud.len() < 512 && (32..127).contains(&c) => {
+                self.hud.push(Glyph {
+                    x: a,
+                    y: b,
+                    ch: c as u8 as char,
+                    rgb: [(d >> 16) as u8, (d >> 8) as u8, d as u8],
+                });
+                1
+            }
             _ => 0,
         }
     }
@@ -90,6 +108,7 @@ impl Game {
             &engine,
             State {
                 world: World::new(scene)?,
+                hud: vec![],
                 limits,
                 held: 0,
                 pressed: 0,
@@ -105,8 +124,12 @@ impl Game {
                 .get_typed_func::<(), ()>(&store, "init")?
                 .call(&mut store, ())?;
         }
+        ensure!(store.data().cost >= 0, "Init host call budget exceeded");
         let update = instance.get_typed_func(&store, "update")?;
         Ok(Self { store, update })
+    }
+    pub fn hud(&self) -> &[Glyph] {
+        &self.store.data().hud
     }
     pub fn world(&self) -> &World {
         &self.store.data().world
@@ -115,6 +138,7 @@ impl Game {
         self.store.set_fuel(1_000_000)?;
         let s = self.store.data_mut();
         s.cost = 8192;
+        s.hud.clear();
         s.pressed = edges | (held & !s.held);
         s.held = held;
         self.update.call(&mut self.store, ())?;

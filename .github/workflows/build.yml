@@ -1,0 +1,105 @@
+name: Build and publish
+on:
+  push:
+    branches: [main, engine/voxel-studio]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld desktop-file-utils xvfb libgl1-mesa-dri
+          rustup target add wasm32-unknown-unknown
+      - run: |
+          cargo fmt --all --check
+          cargo test --locked --release --workspace
+          cargo build --locked --release
+          for lang in c rust; do
+            target/release/voxamatic new "$RUNNER_TEMP/$lang" "$lang"
+            make -B -C "$RUNNER_TEMP/$lang"
+            target/release/voxamatic pack "$RUNNER_TEMP/$lang"
+            target/release/voxamatic --check "$RUNNER_TEMP/$lang/game.wasm"
+          done
+          cp "$RUNNER_TEMP/c/game.vxgame" target/Pier.vxgame
+          bash packaging/linux.sh
+          timeout 60 xvfb-run -a target/Voxamatic-x86_64.AppImage --appimage-extract-and-run --smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: |
+            target/*.AppImage
+            target/Pier.vxgame
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked
+      - shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $compiler)) { choco install nsis --yes --no-progress }
+          & $compiler packaging\windows.nsi
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $setup = Start-Process target\Voxamatic-Setup-x64.exe -ArgumentList /S -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { exit 1 }
+          $bin = "$env:LOCALAPPDATA\Programs\Voxamatic\voxamatic.exe"
+          $test = Start-Process $bin -ArgumentList "--check examples/pier.wasm" -Wait -PassThru
+          if ($test.ExitCode -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: target/Voxamatic-Setup-x64.exe
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          bash packaging/web.sh
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: target/site
+  pages:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: web
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency: pages
+    steps:
+      - uses: actions/configure-pages@v5
+      - uses: actions/deploy-pages@v4
+        id: deployment
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [linux, windows, web]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-x64'
+          merge-multiple: true
+          path: dist
+      - run: |
+          cd dist
+          sha256sum *.exe *.AppImage *.vxgame > SHA256SUMS
+          tag="v0.1.${GITHUB_RUN_NUMBER}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber ./*
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --generate-notes ./*
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}

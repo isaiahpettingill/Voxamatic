@@ -80,6 +80,8 @@ pub struct Placement {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Scene {
+    #[serde(default)]
+    pub meta: crate::cartridge::Metadata,
     pub assets: Vec<Asset>,
     pub objects: Vec<Placement>,
     pub camera: Point,
@@ -90,6 +92,7 @@ pub fn inside(p: Point, n: i32) -> bool {
 impl Scene {
     pub fn compile(&self) -> Result<Vec<Arc<Cells>>> {
         ensure!(!self.assets.is_empty(), "Add an asset");
+        let mut budget = 4_000_000usize;
         let mut compiled: Vec<Arc<Cells>> = vec![];
         for (id, a) in self.assets.iter().enumerate() {
             ensure!(SIZES.contains(&a.size), "Invalid size for asset {id}");
@@ -101,6 +104,11 @@ impl Scene {
                     "Part outside {}",
                     a.name
                 );
+                ensure!(
+                    compiled[part.asset].len() <= budget,
+                    "Too many linked cells"
+                );
+                budget -= compiled[part.asset].len();
                 for (p, c) in compiled[part.asset].iter() {
                     cells.insert(std::array::from_fn(|i| p[i] + part.at[i]), *c);
                 }
@@ -223,6 +231,10 @@ impl Scene {
             assets: vec![bot, crate_box, deck, tower],
             objects,
             camera: [0, 6, 0],
+            meta: crate::cartridge::Metadata {
+                title: "Pier".into(),
+                ..Default::default()
+            },
         }
     }
 }

@@ -1,12 +1,14 @@
-use egui::*;
-use std::{path::PathBuf, sync::Arc, time::Instant};
-use voxamatic::model::Scene;
-use voxamatic::{
+use crate::cartridge::Cartridge;
+use crate::model::Scene;
+use crate::{
     display::{Frame, View, H, W},
     model::*,
     physics::HZ,
     script::Game,
 };
+use egui::*;
+use std::{path::PathBuf, sync::Arc};
+use web_time::Instant;
 
 const TEAL: Color32 = Color32::from_rgb(97, 224, 194);
 fn coords(ui: &mut Ui, p: &mut Point) {
@@ -26,11 +28,17 @@ fn material(ui: &mut Ui, j: &mut Join) {
 pub struct Studio {
     scene: Scene,
     path: PathBuf,
-    module: PathBuf,
+    #[cfg(not(target_arch = "wasm32"))]
+    project: Option<crate::project::Project>,
+    embedded: Option<Vec<u8>>,
+    cover: Option<Vec<u8>>,
     cache: Vec<Arc<Cells>>,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
     last: Scene,
+    saved: Scene,
+    pub close_prompt: bool,
+    pub quit: bool,
     editing: bool,
     asset: usize,
     selected: Option<usize>,
@@ -54,16 +62,24 @@ pub struct Studio {
     pub edges: i32,
     clock: Instant,
     elapsed: f64,
-    status: String,
+    pub status: String,
 }
 impl Studio {
-    pub fn open(path: &str, module: &str) -> anyhow::Result<Self> {
-        let path = PathBuf::from(path);
-        let scene = if path.try_exists()? {
-            Scene::load(&path)?
-        } else {
-            Scene::sample()
-        };
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn project(p: crate::project::Project) -> anyhow::Result<Self> {
+        let mut s = Self::from_scene(p.scene()?)?;
+        s.path = p.scene_path();
+        s.project = Some(p);
+        Ok(s)
+    }
+    pub fn cartridge(cart: Cartridge) -> anyhow::Result<Self> {
+        let mut s = Self::from_scene(cart.scene)?;
+        s.embedded = Some(cart.wasm);
+        s.cover = Some(cart.cover);
+        s.start()?;
+        Ok(s)
+    }
+    pub fn from_scene(scene: Scene) -> anyhow::Result<Self> {
         let cache = scene.compile()?;
         Ok(Self {
             world_view: View {
@@ -72,9 +88,15 @@ impl Studio {
             },
             model_view: View::default(),
             last: scene.clone(),
+            saved: scene.clone(),
+            close_prompt: false,
+            quit: false,
             scene,
-            path,
-            module: module.into(),
+            path: "game.vxgame".into(),
+            #[cfg(not(target_arch = "wasm32"))]
+            project: None,
+            embedded: None,
+            cover: None,
             cache,
             undo: vec![],
             redo: vec![],
@@ -102,6 +124,78 @@ impl Studio {
             status: "Ready".into(),
         })
     }
+    pub fn dirty(&self) -> bool {
+        self.scene != self.saved
+    }
+    pub fn set_export_path(&mut self, path: PathBuf) {
+        self.path = path
+    }
+    pub fn request_close(&mut self) {
+        if self.scene == self.saved {
+            self.quit = true;
+        } else {
+            self.close_prompt = true;
+            self.stop();
+        }
+    }
+    fn save(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(p) = &mut self.project {
+            match p.save(&self.scene) {
+                Ok(()) => {
+                    self.saved = self.scene.clone();
+                    self.status = format!("Saved {}", self.path.display());
+                    return true;
+                }
+                Err(e) => {
+                    self.status = e.to_string();
+                    return false;
+                }
+            }
+        }
+        match self.export() {
+            Ok(msg) => {
+                self.status = msg;
+                self.saved = self.scene.clone();
+                true
+            }
+            Err(e) => {
+                self.status = e.to_string();
+                false
+            }
+        }
+    }
+    fn bytes(&self) -> anyhow::Result<Vec<u8>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(p) = &self.project {
+            let path = p.root.join(&p.wasm);
+            return std::fs::read(&path)
+                .map_err(|e| anyhow::anyhow!("Build {} first ({e})", path.display()));
+        }
+        Ok(self
+            .embedded
+            .clone()
+            .unwrap_or_else(|| include_bytes!("../examples/pier.wasm").to_vec()))
+    }
+    fn export(&self) -> anyhow::Result<String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(p) = &self.project {
+            return Ok(format!("Packed {}", p.pack(&self.scene)?.display()));
+        }
+        let cover = match &self.cover {
+            Some(c) => c.clone(),
+            None => crate::cartridge::preview(&self.scene)?,
+        };
+        let bytes = Cartridge::pack(&self.scene, &self.bytes()?, &cover)?;
+        #[cfg(target_arch = "wasm32")]
+        crate::web::download(&bytes);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut file = std::fs::File::create_new(&self.path)?;
+            std::io::Write::write_all(&mut file, &bytes)?;
+        }
+        Ok(format!("Exported {}", self.path.display()))
+    }
     pub fn playing(&self) -> bool {
         self.game.is_some()
     }
@@ -111,12 +205,7 @@ impl Studio {
         }
     }
     fn start(&mut self) -> anyhow::Result<()> {
-        let bytes =
-            if self.module == std::path::Path::new("game.wasm") && !self.module.try_exists()? {
-                include_bytes!("../examples/pier.wasm").to_vec()
-            } else {
-                std::fs::read(&self.module)?
-            };
+        let bytes = self.bytes()?;
         self.game = Some(Game::new(&self.scene, &bytes)?);
         self.edges = 0;
         self.elapsed = 0.;
@@ -185,7 +274,9 @@ impl Studio {
                 if ui.button("Stop   Esc").clicked() {
                     self.stop();
                 }
-                ui.label("WASD   Walk     Shift   Run     Space   Jump     K   Break     L   Drop");
+                ui.label(&self.scene.meta.title);
+                ui.label(&self.scene.meta.author);
+                ui.label(&self.scene.meta.license);
             } else {
                 ui.selectable_value(&mut self.design, false, "World");
                 ui.selectable_value(&mut self.design, true, "Voxels");
@@ -205,10 +296,30 @@ impl Studio {
                 if ui.button("Save").clicked()
                     || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S))
                 {
-                    self.status = match self.scene.save(&self.path) {
-                        Ok(()) => format!("Saved {}", self.path.display()),
-                        Err(e) => e.to_string(),
+                    self.save();
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(p) = &self.project {
+                    if ui.button("Edit source").clicked() {
+                        self.status = match p.edit() {
+                            Ok(()) => "Opened source".into(),
+                            Err(e) => e.to_string(),
+                        };
+                    }
+                    if ui.button("Pack .vxgame").clicked() {
+                        self.status = self.export().unwrap_or_else(|e| e.to_string());
+                    }
+                }
+                if ui.button("Clear placements").clicked() {
+                    self.scene.objects.clear();
+                    self.selected = None;
+                    self.design = false;
+                    self.scene.camera = [0; 3];
+                    self.world_view = View {
+                        center: [0.; 3],
+                        ..Default::default()
                     };
+                    self.stamp = true;
                 }
                 if ui
                     .add(Button::new(RichText::new("  Play  ").color(Color32::BLACK)).fill(TEAL))
@@ -222,6 +333,14 @@ impl Studio {
         });
     }
     fn library(&mut self, ui: &mut Ui) {
+        ui.collapsing("Cartridge metadata", |ui| {
+            ui.label("Title");
+            ui.text_edit_singleline(&mut self.scene.meta.title);
+            ui.label("Author");
+            ui.text_edit_singleline(&mut self.scene.meta.author);
+            ui.label("License (SPDX or text)");
+            ui.text_edit_singleline(&mut self.scene.meta.license);
+        });
         ui.heading("Library");
         ui.add_space(6.);
         ScrollArea::vertical()
@@ -530,6 +649,19 @@ impl Studio {
             Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
             Color32::WHITE,
         );
+        if let Some(g) = &self.game {
+            let painter = ui.painter().with_clip_rect(rect);
+            for glyph in g.hud() {
+                let [r, g, b] = glyph.rgb;
+                painter.text(
+                    rect.min + vec2(glyph.x as f32, glyph.y as f32) * scale,
+                    Align2::LEFT_TOP,
+                    glyph.ch,
+                    FontId::monospace(14. * scale),
+                    Color32::from_rgb(r, g, b),
+                );
+            }
+        }
         if playing || model {
             return;
         }
@@ -626,6 +758,24 @@ impl Studio {
                 ui.vertical_centered(|ui| self.viewport(ui, false));
             }
         });
+        if self.close_prompt {
+            egui::Modal::new(Id::new("exit")).show(ctx, |ui| {
+                ui.heading("Save changes before closing?");
+                ui.label(self.path.display().to_string());
+                ui.horizontal(|ui| {
+                    if ui.button("Save and close").clicked() {
+                        self.quit = self.save();
+                        self.close_prompt = false;
+                    }
+                    if ui.button("Discard").clicked() {
+                        self.quit = true;
+                    }
+                    if ui.button("Keep editing").clicked() {
+                        self.close_prompt = false;
+                    }
+                });
+            });
+        }
         self.commit(ctx.input(|i| i.pointer.any_down()));
     }
 }
@@ -635,7 +785,7 @@ mod tests {
     use super::*;
     #[test]
     fn pointer_stamp_undo_redo_and_play() {
-        let mut s = Studio::open("test-missing-scene.json", "game.wasm").unwrap();
+        let mut s = Studio::from_scene(Scene::sample()).unwrap();
         let ctx = Context::default();
         let frame = |s: &mut Studio, events: Vec<Event>| {
             let input = RawInput {
