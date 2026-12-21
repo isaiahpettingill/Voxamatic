@@ -17,7 +17,7 @@ a{color:#8ae2d3}main{flex:1;min-height:0;position:relative}canvas{width:100%;hei
 </header>
 <main><canvas id="studio"></canvas></main>
 <script type="module">
-import init,{launch,keys,load_game} from "./voxamatic.js";
+import init,{launch,keys,load_game} from "./voxamatic.js?v=8269c017f2b52cd5";
 const canvas=document.querySelector("canvas"), status=document.querySelector("span"), picker=document.querySelector("input"), button=document.querySelector("button");
 let held=0, playing=false, dirty=false;
 window.downloadVx=bytes=>{
@@ -26,7 +26,10 @@ window.downloadVx=bytes=>{
   link.download="game.vxgame"; link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),5000);
 };
-window.vxState=(active,changed)=>{playing=active;dirty=changed};
+window.vxState=(active,changed,tick)=>{
+  playing=active;dirty=changed;
+  canvas.dataset.ready="true";canvas.dataset.playing=String(active);canvas.dataset.tick=String(tick);
+};
 const codes=["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","ShiftLeft","Space","Enter","AltRight"];
 try{
   await init();await launch(canvas);
@@ -43,6 +46,7 @@ try{
     }catch(e){status.textContent=String(e)}
   };
   for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
+    if(e.code==="F8")e.preventDefault();
     const i=codes.indexOf(e.code);
     if(i>=0){
       if(playing && document.activeElement===canvas)e.preventDefault();

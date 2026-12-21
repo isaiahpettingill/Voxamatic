@@ -2430,8 +2430,8 @@ function __wbg_get_imports() {
         __wbg_viewport_cdae9e8b2f33343d: function(arg0, arg1, arg2, arg3, arg4) {
             arg0.viewport(arg1, arg2, arg3, arg4);
         },
-        __wbg_vxState_a3f767032ca6b789: function(arg0, arg1) {
-            vxState(arg0 !== 0, arg1 !== 0);
+        __wbg_vxState_5332d5314e7488df: function(arg0, arg1, arg2) {
+            vxState(arg0 !== 0, arg1 !== 0, arg2 >>> 0);
         },
         __wbg_width_b81b030bc60498d5: function(arg0) {
             const ret = arg0.width;
@@ -3037,7 +3037,7 @@ async function __wbg_init_once(module_or_path) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = new URL('voxamatic_bg.wasm', import.meta.url);
+        module_or_path = new URL('voxamatic_bg.wasm?v=8269c017f2b52cd5', import.meta.url);
     }
     const imports = __wbg_get_imports();
 
