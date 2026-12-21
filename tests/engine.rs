@@ -1,0 +1,129 @@
+use voxamatic::{display::*, model::*, physics::World, script::Game};
+fn block(n: i32, join: Join) -> Scene {
+    let mut a = Asset::new("Block", n, true);
+    for x in 0..n {
+        for y in 0..n {
+            for z in 0..n {
+                a.paint.push(([x, y, z], PALETTE[5]));
+            }
+        }
+    }
+    Scene {
+        assets: vec![a],
+        objects: vec![Placement {
+            asset: 0,
+            at: [0; 3],
+            dynamic: false,
+            join,
+        }],
+        camera: [0; 3],
+    }
+}
+#[test]
+fn all_join_modes_conserve_volume() {
+    for (join, count) in [
+        (Join::Solid, 0),
+        (Join::Chunk, 8),
+        (Join::Slice, 8),
+        (Join::Voxel, 512),
+    ] {
+        let mut w = World::new(&block(8, join)).unwrap();
+        assert_eq!(w.strike(1, [2; 3], 20), count);
+        assert_eq!(
+            w.entities.values().map(|e| e.cells.len()).sum::<usize>(),
+            512
+        );
+        assert_eq!(w.entities.contains_key(&1), count == 0);
+        if join == Join::Slice {
+            assert!(w.entities.values().all(|e| e
+                .cells
+                .keys()
+                .all(|p| p[1] == e.cells.keys().next().unwrap()[1])))
+        }
+    }
+}
+#[test]
+fn local_damage_respects_budget_and_remainder() {
+    let mut w = World::new(&block(16, Join::Voxel)).unwrap();
+    assert_eq!(w.strike(1, [0; 3], 32), 0);
+    assert_eq!(w.entities[&1].cells.len(), 4096);
+    assert_eq!(w.strike(1, [0; 3], 0), 1);
+    assert_eq!(w.entities[&1].cells.len(), 4095);
+    w.step();
+}
+#[test]
+fn placement_is_independent_of_display() {
+    let mut scene = block(8, Join::Solid);
+    scene.objects[0].at = [-2000, 0, 3000];
+    scene.objects.push(Placement {
+        asset: 0,
+        at: [-2000, 16, 3000],
+        dynamic: true,
+        join: Join::Solid,
+    });
+    let mut w = World::new(&scene).unwrap();
+    for _ in 0..90 {
+        w.step();
+    }
+    assert!(w.contact(1, 2));
+    assert!((w.position(&w.entities[&2])[1] - 8.).abs() < 0.1);
+    let mut f = Frame::new(View::default());
+    let e = &w.entities[&2];
+    f.draw(&e.cells, w.position(e), 2, false);
+    assert!(!f.ids.contains(&2));
+    let mut f = Frame::new(View {
+        center: w.position(e),
+        ..Default::default()
+    });
+    f.draw(&e.cells, w.position(e), 2, false);
+    assert!(f.ids.contains(&2));
+}
+#[test]
+fn links_are_live_and_acyclic() {
+    let mut s = Scene::sample();
+    s.assets[1].brush([2, 3, 4], Some([1, 2, 3]));
+    assert_eq!(s.compile().unwrap()[3][&[2, 11, 4]], [1, 2, 3]);
+    let path = std::env::temp_dir().join(format!("vox-{}.json", std::process::id()));
+    s.save(&path).unwrap();
+    assert_eq!(Scene::load(&path).unwrap(), s);
+    std::fs::remove_file(path).unwrap();
+    s.assets[3].parts[0].at = [9, 0, 0];
+    assert!(s.compile().is_err());
+    s.assets[3].parts[0] = Part {
+        asset: 3,
+        at: [0; 3],
+    };
+    assert!(s.compile().is_err());
+}
+#[test]
+fn wasm_budget_and_exports() {
+    let s = block(8, Join::Solid);
+    let module = |source: &str| Game::new(&s, &wat::parse_str(source).unwrap());
+    assert!(module("(module)").is_err());
+    assert!(module("(module (memory 300) (func (export \"update\")))").is_err());
+    let mut g = module("(module (func (export \"update\") (loop br 0)))").unwrap();
+    assert!(g.step(0, 0).is_err());
+}
+#[test]
+fn c_demo_walk_break_jump_and_spawn() {
+    let mut g = Game::new(&Scene::sample(), include_bytes!("../examples/pier.wasm")).unwrap();
+    for _ in 0..24 {
+        g.step(8, 0).unwrap();
+    }
+    let w = g.world();
+    let x = w.position(&w.entities[&1])[0];
+    assert!(x > 1., "x={x}");
+    g.step(64, 0).unwrap();
+    assert_eq!(g.world().entities.len(), 60);
+    g.step(512, 0).unwrap();
+    assert!(g.world().velocity(1).unwrap()[1] > 20.);
+    g.step(128, 0).unwrap();
+    assert_eq!(g.world().entities.len(), 61);
+}
+#[test]
+fn screen_plane_round_trip() {
+    let v = View::default();
+    let p = v.project([14., -4., 37.]);
+    let q = v.plane(p[0], p[1], -4.);
+    assert!((q[0] - 14.).abs() < 0.001 && (q[2] - 37.).abs() < 0.001);
+}
