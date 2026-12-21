@@ -22,8 +22,22 @@ static inline int next_id(int after){return vox(13,after,0,0,0,0);}
 static inline int teleport(int id,int x,int y,int z){return vox(14,id,x,y,z,0);}
 static inline int set_asset(int id,int model){return vox(15,id,model,0,0,0);}
 static inline void label(int x,int y,const char *text,int rgb){
-    while (*text) { vox(16,x,y,*text++,rgb,0); x+=9; }
+    while (*text) {
+        unsigned word = 0;
+        for (unsigned i=0; i<4 && *text; ++i)
+            word |= (unsigned)(unsigned char)*text++ << (8*i);
+        vox(19,x,y,(int)word,rgb,0);
+        x+=36;
+    }
 }
 static inline int follow(int id,int x,int y,int z,int lead_ms){return vox(17,id,x,y,z,lead_ms);}
 static inline int nearest_breakable(int id,int radius){return vox(18,id,radius,0,0,0);}
+// Queued writes return acceptance only. Use synchronous calls for results.
+enum vx_priority { VX_INPUT=1, VX_NORMAL=2, VX_BACKGROUND=3 };
+enum vx_write { VX_MOTION=5, VX_SPAWN=6, VX_DESPAWN=7, VX_STRIKE=8,
+                VX_CAMERA=9, VX_TELEPORT=14, VX_SET_ASSET=15, VX_FOLLOW=17 };
+static inline int vx_queue(enum vx_priority priority, enum vx_write op,
+                           int a,int b,int c,int d,int e) {
+    return vox((priority<<8)|op,a,b,c,d,e);
+}
 #endif

@@ -69,12 +69,35 @@ pub fn set_asset(id: i32, model: i32) -> i32 {
     unsafe { vox(15, id, model, 0, 0, 0) }
 }
 pub fn label(mut x: i32, y: i32, text: &str, rgb: i32) {
-    for ch in text.bytes() {
+    for bytes in text.as_bytes().chunks(4) {
+        let mut word = [0; 4];
+        word[..bytes.len()].copy_from_slice(bytes);
         unsafe {
-            vox(16, x, y, ch as i32, rgb, 0);
+            vox(19, x, y, i32::from_le_bytes(word), rgb, 0);
         }
-        x = x.saturating_add(9);
+        x = x.saturating_add(36);
     }
+}
+#[repr(i32)]
+pub enum Priority {
+    Input = 1,
+    Normal = 2,
+    Background = 3,
+}
+#[repr(i32)]
+pub enum Write {
+    Motion = 5,
+    Spawn = 6,
+    Despawn = 7,
+    Strike = 8,
+    Camera = 9,
+    Teleport = 14,
+    SetAsset = 15,
+    Follow = 17,
+}
+/// Queue a write without waiting for its result. Arguments follow the synchronous ABI.
+pub fn queue(priority: Priority, op: Write, [a, b, c, d, e]: [i32; 5]) -> bool {
+    unsafe { vox(((priority as i32) << 8) | op as i32, a, b, c, d, e) != 0 }
 }
 /// Follow the body at a local offset and look ahead along horizontal motion.
 pub fn follow(id: i32, x: i32, y: i32, z: i32, lead_ms: i32) -> i32 {

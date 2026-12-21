@@ -28,7 +28,7 @@ window.downloadVx=bytes=>{
   setTimeout(()=>URL.revokeObjectURL(link.href),5000);
 };
 window.vxState=(active,changed,tick)=>{
-  playing=active;dirty=changed;
+  playing=active;dirty=changed;canvas.dataset.dirty=String(changed);
   canvas.dataset.ready="true";canvas.dataset.playing=String(active);canvas.dataset.tick=String(tick);
 };
 const codes=["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","ShiftLeft","Space","Enter","AltRight"];

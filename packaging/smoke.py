@@ -33,6 +33,18 @@ with sync_playwright() as pw:
         page.mouse.dblclick(64,140)
         page.wait_for_timeout(500)
         page.screenshot(path="target/voxels.png")
+        # Recolor the visible model directly, then undo the edit.
+        page.mouse.click(850, 431, delay=70)
+        page.wait_for_selector('canvas[data-dirty="true"]', timeout=5000)
+        page.keyboard.press("Control+z")
+        page.wait_for_selector('canvas[data-dirty="false"]', timeout=5000)
+        page.mouse.click(557, 81)
+        page.wait_for_timeout(300)
+        page.screenshot(path="target/depth.png")
+        page.mouse.click(635, 81)
+        page.mouse.move(815, 469)
+        page.wait_for_timeout(300)
+        page.screenshot(path="target/extrude.png")
         assert not errors, errors
     finally:
         if not page.is_closed():

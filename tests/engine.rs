@@ -201,3 +201,73 @@ fn old_scripts_can_strike_solid_fragments_without_spending_fracture_budget() {
     g.step(0, 0).unwrap();
     assert_eq!(g.world().entities.len(), 512);
 }
+
+fn scheduled(wat_body: &str) -> Game {
+    let code=wat::parse_str(format!(r#"(module
+    (import "env" "vox" (func $v (param i32 i32 i32 i32 i32 i32) (result i32)))
+    (func $call (param i32 i32) (result i32)
+       (call $v (local.get 0) (local.get 1) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0)))
+    {wat_body})"#)).unwrap();
+    Game::new(&block(8, Join::Solid), &code).unwrap()
+}
+#[test]
+fn large_host_call_burst_has_no_weighted_quota() {
+    let mut g = scheduled(
+        r#"(func (export "update") (local $n i32)
+      (loop $more
+        (drop (call $call (i32.const 2) (i32.const 0)))
+        (local.set $n (i32.add (local.get $n) (i32.const 1)))
+        (br_if $more (i32.lt_s (local.get $n) (i32.const 10000))))
+      (drop (call $call (i32.const 9) (local.get $n))))"#,
+    );
+    g.step(0, 0).unwrap();
+    assert_eq!(g.world().camera[0], 10000.);
+}
+#[test]
+fn suspension_preserves_result_and_does_not_replay_spawn() {
+    let mut g = scheduled(
+        r#"(func (export "update")
+     (drop (call $call (i32.const 9) (call $call (i32.const 6)(i32.const 0)))))"#,
+    );
+    let slice = Some(std::time::Duration::ZERO);
+    g.frame(0, 0, 1., slice).unwrap();
+    assert_eq!(g.world().entities.len(), 2);
+    assert_eq!(g.world().tick, 0);
+    g.frame(0, 0, 0., slice).unwrap();
+    assert_eq!(g.world().camera[0], 2.);
+    g.frame(0, 0, 0., None).unwrap();
+    assert_eq!((g.world().entities.len(), g.world().tick), (2, 1));
+}
+#[test]
+fn input_and_priority_batches_precede_physics() {
+    let mut g = scheduled(
+        r#"
+    (func (export "input")
+       (drop (call $call (i32.const 9) (call $call (i32.const 1)(i32.const 0)))))
+    (func (export "update")
+       (drop (call $call (i32.const 777)(i32.const 4)))
+       (drop (call $call (i32.const 521)(i32.const 3)))
+       (drop (call $call (i32.const 265)(i32.const 1)))
+       (drop (call $call (i32.const 265)(i32.const 2))))"#,
+    );
+    g.frame(64, 64, 0., None).unwrap();
+    assert_eq!(g.world().camera[0], 64.);
+    assert_eq!(g.world().tick, 0);
+    let slice = Some(std::time::Duration::ZERO);
+    g.frame(64, 0, 1., slice).unwrap();
+    for _ in 0..4 {
+        g.frame(64, 0, 0., slice).unwrap();
+    }
+    for expected in [1., 2., 3.] {
+        g.frame(64, 0, 0., slice).unwrap();
+        assert_eq!(g.world().camera[0], expected);
+        assert_eq!(g.world().tick, 0);
+    }
+    g.frame(8, 8, 0., slice).unwrap();
+    g.frame(8, 0, 0., slice).unwrap();
+    assert_eq!(g.world().camera[0], 8.);
+    assert_eq!(g.world().tick, 0);
+    g.frame(8, 0, 0., None).unwrap();
+    assert_eq!(g.world().tick, 1);
+    assert_eq!(g.world().camera[0], 4.);
+}

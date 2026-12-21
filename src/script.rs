@@ -1,8 +1,22 @@
 use crate::{model::Scene, physics::World};
 use anyhow::{ensure, Result};
+use std::{collections::VecDeque, time::Duration};
 use wasmi::{
     Caller, Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc,
+    TypedResumableCall, TypedResumableInvocation, Val,
 };
+use web_time::Instant;
+// Wasm-only loops cannot reach a cooperative scheduling point.
+pub const FRAME_SLICE: Duration = Duration::from_millis(6);
+const WATCHDOG: u64 = 1_000_000;
+fn expired(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|d| Instant::now() >= d)
+}
+enum Task {
+    Init,
+    Input,
+    Update,
+}
 pub struct Glyph {
     pub x: i32,
     pub y: i32,
@@ -16,27 +30,31 @@ struct State {
     held: i32,
     pressed: i32,
     seed: u32,
-    cost: i32,
+    deadline: Option<Instant>,
+    reply: Option<i32>,
+    queues: [VecDeque<[i32; 6]>; 3],
 }
 impl State {
     fn call(&mut self, op: i32, a: i32, b: i32, c: i32, d: i32, e: i32) -> i32 {
-        self.cost -= match op {
-            6 | 7 | 15 => 128,
-            // Old cartridges can target fragments by the original asset ID.
-            // Solid fragments exit strike before any geometry work.
-            8 if self
-                .world
-                .entities
-                .get(&a)
-                .is_some_and(|e| e.join != crate::model::Join::Solid) =>
-            {
-                1536
+        // Queue only explicitly deferred writes. Reads and ordinary writes
+        // retain the original synchronous ABI and return values.
+        if (0x100..0x400).contains(&op) {
+            let kind = op & 255;
+            if !matches!(kind, 5..=9 | 14 | 15 | 17) {
+                return 0;
             }
-            18 => 256,
-            _ => 1,
-        };
-        if self.cost < 0 {
-            return 0;
+            self.queues[(op as usize >> 8) - 1].push_back([kind, a, b, c, d, e]);
+            return 1;
+        }
+        if op == 19 {
+            // Packed ASCII label, up to four glyphs per transition.
+            for (offset, ch) in c.to_le_bytes().into_iter().enumerate() {
+                if ch == 0 {
+                    break;
+                }
+                self.call(16, a.saturating_add(offset as i32 * 9), b, ch.into(), d, 0);
+            }
+            return 1;
         }
         let w = &mut self.world;
         match op {
@@ -122,6 +140,14 @@ impl State {
 pub struct Game {
     store: Store<State>,
     update: TypedFunc<(), ()>,
+    input: Option<TypedFunc<(), ()>>,
+    paused: Option<(Task, TypedResumableInvocation<()>)>,
+    pending_input: bool,
+    physics_pending: bool,
+    keys: i32,
+    input_edges: i32,
+    tick_edges: i32,
+    ticks: f64,
 }
 impl Game {
     pub fn new(scene: &Scene, bytes: &[u8]) -> Result<Self> {
@@ -135,7 +161,13 @@ impl Game {
             "env",
             "vox",
             |mut s: Caller<'_, State>, op: i32, a: i32, b: i32, c: i32, d: i32, e: i32| {
-                s.data_mut().call(op, a, b, c, d, e)
+                let state = s.data_mut();
+                let result = state.call(op, a, b, c, d, e);
+                if expired(state.deadline) {
+                    state.reply = Some(result);
+                    return Err(wasmi::Error::new("resume next frame"));
+                }
+                Ok(result)
             },
         )?;
         let limits = StoreLimitsBuilder::new()
@@ -154,20 +186,40 @@ impl Game {
                 held: 0,
                 pressed: 0,
                 seed: 42,
-                cost: 8192,
+                deadline: None,
+                reply: None,
+                queues: Default::default(),
             },
         );
         store.limiter(|s| &mut s.limits);
-        store.set_fuel(1_000_000)?;
+        store.set_fuel(WATCHDOG)?;
         let instance = linker.instantiate(&mut store, &module)?.start(&mut store)?;
-        if instance.get_export(&store, "init").is_some() {
-            instance
-                .get_typed_func::<(), ()>(&store, "init")?
-                .call(&mut store, ())?;
-        }
-        ensure!(store.data().cost >= 0, "Init host call budget exceeded");
+        let init = instance
+            .get_export(&store, "init")
+            .map(|_| instance.get_typed_func(&store, "init"))
+            .transpose()?;
+        let input = instance
+            .get_export(&store, "input")
+            .map(|_| instance.get_typed_func(&store, "input"))
+            .transpose()?;
         let update = instance.get_typed_func(&store, "update")?;
-        Ok(Self { store, update })
+        let mut game = Self {
+            store,
+            update,
+            input,
+            paused: None,
+            pending_input: false,
+            physics_pending: false,
+            keys: 0,
+            input_edges: 0,
+            tick_edges: 0,
+            ticks: 0.,
+        };
+        if let Some(init) = init {
+            game.store.data_mut().deadline = Some(Instant::now() + FRAME_SLICE);
+            game.invoke(Task::Init, init, 0)?;
+        }
+        Ok(game)
     }
     pub fn hud(&self) -> &[Glyph] {
         &self.store.data().hud
@@ -175,16 +227,100 @@ impl Game {
     pub fn world(&self) -> &World {
         &self.store.data().world
     }
+    /// Run one complete simulation tick for headless tools.
     pub fn step(&mut self, held: i32, edges: i32) -> Result<()> {
-        self.store.set_fuel(1_000_000)?;
-        let s = self.store.data_mut();
-        s.cost = 8192;
-        s.hud.clear();
-        s.pressed = edges | (held & !s.held);
-        s.held = held;
-        self.update.call(&mut self.store, ())?;
-        ensure!(self.store.data().cost >= 0, "Host call budget exceeded");
-        self.store.data_mut().world.step();
+        self.frame(held, edges, 1., None)?;
         Ok(())
+    }
+
+    /// Accumulate fixed ticks, then share a single deadline across the render frame.
+    /// Input edges belong to both the optional immediate handler and the next update.
+    pub fn frame(
+        &mut self,
+        held: i32,
+        edges: i32,
+        ticks: f64,
+        budget: Option<Duration>,
+    ) -> Result<f32> {
+        let deadline = budget.and_then(|d| Instant::now().checked_add(d));
+        self.store.data_mut().deadline = deadline;
+        let pressed = edges | (held & !self.keys);
+        self.pending_input |= held != self.keys || pressed != 0;
+        self.keys = held;
+        self.input_edges |= pressed;
+        self.tick_edges |= pressed;
+        self.ticks += ticks;
+        loop {
+            // Never re-enter a paused guest. Resume with the value already computed,
+            // so even non-idempotent calls such as spawn run exactly once.
+            if let Some((task, stack)) = self.paused.take() {
+                let result = self
+                    .store
+                    .data_mut()
+                    .reply
+                    .take()
+                    .expect("paused host call");
+                let call = stack.resume(&mut self.store, &[Val::I32(result)])?;
+                self.finish(task, call);
+            } else if self.pending_input {
+                self.pending_input = false;
+                let edges = std::mem::take(&mut self.input_edges);
+                if let Some(input) = self.input {
+                    self.invoke(Task::Input, input, edges)?;
+                } else {
+                    continue;
+                }
+            } else if !self.store.data().queues[0].is_empty() {
+                self.batch(0);
+            } else if !self.store.data().queues[1].is_empty() {
+                self.batch(1);
+            } else if self.physics_pending {
+                self.store.data_mut().world.step();
+                self.physics_pending = false;
+                self.ticks -= 1.;
+            } else if !(self.store.data().queues[2].is_empty()
+                || self.ticks >= 1. && self.tick_edges != 0 && self.input.is_none())
+            {
+                self.batch(2);
+            } else if self.ticks >= 1. {
+                self.store.data_mut().hud.clear();
+                let edges = std::mem::take(&mut self.tick_edges);
+                self.invoke(Task::Update, self.update, edges)?;
+            } else {
+                break;
+            }
+            if self.paused.is_some() || expired(deadline) {
+                break;
+            }
+        }
+        Ok(self.ticks.min(1.) as f32)
+    }
+    fn invoke(&mut self, task: Task, f: TypedFunc<(), ()>, pressed: i32) -> Result<()> {
+        self.store.set_fuel(WATCHDOG)?;
+        let s = self.store.data_mut();
+        s.held = self.keys;
+        s.pressed = pressed;
+        let call = f.call_resumable(&mut self.store, ())?;
+        self.finish(task, call);
+        Ok(())
+    }
+    fn finish(&mut self, task: Task, call: TypedResumableCall<()>) {
+        match call {
+            TypedResumableCall::Resumable(stack) => self.paused = Some((task, stack)),
+            TypedResumableCall::Finished(()) => {
+                if matches!(task, Task::Update) {
+                    self.physics_pending = true;
+                }
+            }
+        }
+    }
+    fn batch(&mut self, lane: usize) {
+        let s = self.store.data_mut();
+        while let Some([op, a, b, c, d, e]) = s.queues[lane].pop_front() {
+            s.call(op, a, b, c, d, e);
+            if expired(s.deadline) {
+                break;
+            }
+        }
     }
 }

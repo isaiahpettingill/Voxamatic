@@ -30,7 +30,7 @@ voxamatic Orchard/game.vxgame
 **Edit source** uses the system file association. Set `VOXAMATIC_EDITOR` to an editor executable to override it. Compile in your terminal. Play reloads the WASM module from disk. The C template includes an initial build. The reference command uses Clang and wasm-ld. From the project directory run
 
 ```sh
-clang --target=wasm32 -ffreestanding -nostdlib -Os -Isdk -Wl,--no-entry,--export=update,--export-if-defined=init,--allow-undefined -o game.wasm main.c
+clang --target=wasm32 -ffreestanding -nostdlib -Os -Isdk -Wl,--no-entry,--export=update,--export-if-defined=init,--export-if-defined=input,--allow-undefined -o game.wasm main.c
 ```
 
 For Rust, run `voxamatic new OrchardRust rust`, install the target with `rustup target add wasm32-unknown-unknown`, then use `make -C OrchardRust`. Without Make, run `cargo build --release --target wasm32-unknown-unknown` in the Rust project and copy `target/wasm32-unknown-unknown/release/game.wasm` to the project root. The Rust example binds K to jump.
@@ -71,9 +71,28 @@ Format 1 uses four root files. The manifest stores the metadata, numeric format 
 
 The world has no wall at the display edge. Rapier uses floating-point coordinates, so precision decreases far from the origin. Y is up. Dynamic bodies translate with locked rotation and continuous collision detection. The display clips to 192 × 112 × 192 voxels centered on the camera. Wgpu draws merged boxes with depth testing, directional light, edge highlights, distance haze and contact shadows for up to eight dynamic bodies. Browsers can use WebGPU or WebGL2. The 640 × 416 coordinate system sets the projection and HUD layout. The GPU rasterizes at the viewport resolution.
 
+### Sculpt a model
+
+Press X, Y or Z for side, top or front slices. Toggle **Plane** to hide the slice in the 3D editor. **3D only** gives the model the entire workspace. Right-drag to orbit, including below the model, and scroll to zoom.
+
+| Tool | Operation |
+| --- | --- |
+| Paint | Recolor a voxel or draw on the current slice in empty space. |
+| Add | Click a face to add its neighboring voxel. A red highlight indicates the model boundary. |
+| Erase | Remove local paint. Right-click also erases. |
+| Pick | Sample the visible color and return to Paint. |
+| Depth | Set the thickness of a pixel along the selected axis. Numbers show the contiguous run of its color. Choose negative, centered or positive alignment. Reducing thickness can trim local paint in that run. |
+| Extrude | On a slice, click a connected drawing to extend it by the specified number of layers. In 3D, click or drag an exposed face outward. Shift limits extrusion to one column. |
+
+Extrusion preserves source colors, stops at occupied cells and clips to the model. Undo reverses a whole drag. Depth includes the original cell. Extend counts added cells.
+
 ## Write a cartridge
 
-See [the C header](sdk/vox.h), [Rust SDK](sdk/rust/src/lib.rs), [C demo](examples/pier.c), and [Rust demo](sdk/rust/examples/hop.rs). Export a zero-argument update function with no return value. Optional init runs once. The only host import is env.vox, with six i32 arguments (opcode and five operands) and one i32 result. No WASI imports are available. Each simulation tick calls update before advancing physics by 1/60 second. The guest has 16 MiB of memory, a one-million-unit execution budget per tick, and a weighted host-call budget.
+See [the C header](sdk/vox.h), [Rust SDK](sdk/rust/src/lib.rs), [C demo](examples/pier.c), and [Rust demo](sdk/rust/examples/hop.rs). Export a zero-argument update function with no return value. Optional init runs once. The only host import is env.vox, with six i32 arguments (opcode and five operands) and one i32 result. No WASI imports are available. Each simulation tick calls update before advancing physics by 1/60 second. Studio shares a soft 6 ms time slice across simulation work in each rendered frame. At a host boundary, unfinished WASM resumes with the previous call’s result next frame. A single host operation or Rapier step can run past the deadline. There are no per-operation charges. The 16 MiB guest memory sandbox and a separate one-million-unit WASM watchdog per callback protect the player from runaway scripts.
+
+Export an optional zero-argument `input` function to react to button changes before queued physics, even between simulation ticks. A suspended callback finishes first. The next `update` still receives the accumulated press edges. Handle each action in one callback to avoid applying it twice.
+
+Ordinary calls return their result immediately. For independent writes, use `vx_queue(VX_INPUT, VX_SPAWN, model, x, y, z, 1)` in C or `queue(Priority::Input, Write::Spawn, [model, x, y, z, 1])` in Rust. The return value indicates acceptance only. Each priority runs in submission order. Input batches run first, normal batches before physics, and background batches after pending physics. SDK labels pack four characters per host call. Existing single-character calls remain supported.
 
 - held and pressed return button masks. ticks measures simulation time. random_int uses a reproducible seed.
 - Placement IDs start at 1 in scene order. Deleting a placement changes subsequent initial IDs on the next play. Asset indices start at 0. next_id iterates live handles, ending at 0. A failed spawn returns 0.

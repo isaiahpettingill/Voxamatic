@@ -10,6 +10,8 @@ use egui::*;
 use std::{path::PathBuf, sync::Arc};
 use web_time::Instant;
 
+mod sculpt;
+use sculpt::Brush;
 mod skin;
 mod tools;
 use skin::*;
@@ -44,7 +46,12 @@ pub struct Studio {
     layers: Option<(Arc<Cells>, usize, TextureHandle)>,
     styled: bool,
     grid: bool,
-    brush: u8,
+    brush: Brush,
+    depth: i32,
+    alignment: i32,
+    pull: Option<sculpt::Pull>,
+    show_slice: bool,
+    full_model: bool,
     thumbs: Vec<Option<(Arc<Cells>, TextureHandle)>>,
     drag: Option<(usize, Point, Pos2)>,
     scene: Scene,
@@ -85,7 +92,7 @@ pub struct Studio {
     pub keys: i32,
     pub edges: i32,
     clock: Instant,
-    elapsed: f64,
+    elapsed: f32,
     pub status: String,
 }
 impl Studio {
@@ -111,7 +118,12 @@ impl Studio {
             layers: None,
             styled: false,
             grid: true,
-            brush: 0,
+            brush: Brush::Paint,
+            depth: 1,
+            alignment: 1,
+            pull: None,
+            show_slice: true,
+            full_model: false,
             thumbs: vec![],
             drag: None,
             world_view: View {
@@ -262,12 +274,15 @@ impl Studio {
         let Some(g) = &mut self.game else {
             return Ok(());
         };
-        self.elapsed += self.clock.elapsed().as_secs_f64().min(0.15) * HZ as f64;
-        self.clock = Instant::now();
-        while self.elapsed >= 1. {
-            g.step(self.keys, std::mem::take(&mut self.edges))?;
-            self.elapsed -= 1.;
-        }
+        let now = Instant::now();
+        let ticks = (now - self.clock).as_secs_f64().min(0.15) * HZ as f64;
+        self.clock = now;
+        self.elapsed = g.frame(
+            self.keys,
+            std::mem::take(&mut self.edges),
+            ticks,
+            Some(crate::script::FRAME_SLICE),
+        )?;
         Ok(())
     }
     fn history(&mut self, back: bool) {
@@ -281,6 +296,7 @@ impl Studio {
             self.last = self.scene.clone();
             self.cache = self.scene.compile().unwrap();
             self.selected = None;
+            self.pull = None;
             self.asset = self.asset.min(self.cache.len() - 1);
             self.editing = false;
         }
@@ -797,7 +813,7 @@ impl Studio {
         let n = self.scene.assets[self.asset].size;
         self.layer = self.layer.clamp(0, n - 1);
         ui.horizontal_wrapped(|ui| {
-            for (i, s) in ["X", "Y", "Z"].iter().enumerate() {
+            for (i, s) in ["X Side", "Y Top", "Z Front"].iter().enumerate() {
                 ui.selectable_value(&mut self.axis, i, *s);
             }
             ui.add(Slider::new(&mut self.layer, 0..=n - 1).text("Slice"));
@@ -828,6 +844,23 @@ impl Studio {
                     PANEL
                 };
                 ui.painter().rect_filled(square.shrink(0.35), 0., color);
+                if self.brush == Brush::Depth && step >= 16. {
+                    let count = self.thickness(point(u, v));
+                    if count > 0 {
+                        ui.painter().text(
+                            square.center(),
+                            Align2::CENTER_CENTER,
+                            count,
+                            FontId::monospace(if step > 25. { 14. } else { 10. }),
+                            if color.r() as u16 * 3 + color.g() as u16 * 6 + color.b() as u16 > 1350
+                            {
+                                BASE
+                            } else {
+                                TEXT
+                            },
+                        );
+                    }
+                }
             }
         }
         if let Some(cursor) = res
@@ -846,16 +879,11 @@ impl Studio {
                 ui.painter()
                     .rect_stroke(square, 0., (1., TEAL), StrokeKind::Inside);
                 let erase = res.secondary_clicked() || res.dragged_by(PointerButton::Secondary);
-                if erase || res.clicked() || res.dragged_by(PointerButton::Primary) {
-                    if !erase && self.brush == 2 {
-                        if let Some(c) = self.cache[self.asset].get(&p) {
-                            self.color = *c;
-                            self.brush = 0;
-                        }
-                    } else {
-                        self.scene.assets[self.asset]
-                            .brush(p, (!erase && self.brush == 0).then_some(self.color));
-                    }
+                if erase
+                    || res.clicked()
+                    || (self.brush != Brush::Extrude && res.dragged_by(PointerButton::Primary))
+                {
+                    self.edit_slice(p, erase, ui.input(|i| i.modifiers.shift));
                 }
                 ui.painter().text(
                     rect.left_bottom() + vec2(1., 4.),
@@ -893,7 +921,7 @@ impl Studio {
             if response.dragged_by(PointerButton::Secondary) {
                 let delta = response.drag_delta();
                 v.yaw += delta.x * 0.012;
-                v.pitch = (v.pitch + delta.y * 0.01).clamp(0.12, 1.55);
+                v.pitch = (v.pitch + delta.y * 0.01).clamp(if model { -1.55 } else { 0.12 }, 1.55);
             }
             if response.hovered() {
                 v.zoom =
@@ -940,7 +968,7 @@ impl Studio {
             view = *v;
             draw = self.gpu.begin(view);
             for e in w.entities.values() {
-                let pos = w.visible_position(e, self.elapsed as f32, self.snap_motion);
+                let pos = w.visible_position(e, self.elapsed, self.snap_motion);
                 self.gpu.add(&mut draw, &e.cells, pos, false, w.dynamic(e));
             }
         } else {
@@ -1051,7 +1079,10 @@ impl Studio {
         if model {
             let n = self.scene.assets[self.asset].size;
             canvas.bounds([0; 3], n, LINE);
-            canvas.slice(n, self.axis, self.layer);
+            if self.show_slice {
+                canvas.slice(n, self.axis, self.layer);
+            }
+            self.sculpt(&canvas, &response, ui);
         } else if !self.stamp {
             canvas.transform(self, &response, ui);
         } else if let Some((at, valid)) = preview {
@@ -1103,7 +1134,13 @@ impl Studio {
         let hint = if self.playing() {
             "WASD  Move     Space  Jump     K  Break     L  Drop"
         } else if self.design {
-            "Right-click  Erase     Right drag  Orbit preview     Wheel  Zoom"
+            if self.brush == Brush::Depth {
+                "Click a pixel to set its thickness    Numbers show the current depth    Right drag  Orbit"
+            } else if self.brush == Brush::Extrude {
+                "Drag a face to extrude    Shift  Single voxel    Right drag  Orbit"
+            } else {
+                "Right-click  Erase     Right drag  Orbit     Wheel  Zoom     X / Y / Z  Slice axis"
+            }
         } else if self.stamp {
             "Click  Place     Shift  Surface height     Middle drag  Pan     Wheel  Zoom"
         } else {
@@ -1144,21 +1181,66 @@ impl Studio {
             .frame(egui::Frame::new().fill(BASE).inner_margin(10))
             .show(ctx, |ui| {
                 if self.design && !self.playing() {
+                    let n = self.scene.assets[self.asset].size;
+                    self.layer = self.layer.clamp(0, n - 1);
+                    self.depth = self.depth.clamp(1, n);
+                    if !ctx.wants_keyboard_input() {
+                        for (axis, key) in [Key::X, Key::Y, Key::Z].into_iter().enumerate() {
+                            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                                self.axis = axis;
+                            }
+                        }
+                    }
                     ui.horizontal_wrapped(|ui| {
-                        for (i, label) in ["Paint", "Erase", "Pick"].into_iter().enumerate() {
-                            if tab(ui, self.brush == i as u8, label).clicked() {
-                                self.brush = i as u8;
+                        for tool in [
+                            Brush::Paint,
+                            Brush::Add,
+                            Brush::Erase,
+                            Brush::Pick,
+                            Brush::Depth,
+                            Brush::Extrude,
+                        ] {
+                            if tab(ui, self.brush == tool, &format!("{tool:?}")).clicked() {
+                                self.brush = tool;
                             }
                         }
                         ui.separator();
-                        ui.strong(&self.scene.assets[self.asset].name);
+                        ui.checkbox(&mut self.show_slice, "Plane");
+                        ui.toggle_value(&mut self.full_model, "3D only");
                     });
-                    ui.columns(2, |cols| {
-                        section(&mut cols[0], "SLICE");
-                        self.slice(&mut cols[0]);
-                        section(&mut cols[1], "3D PREVIEW");
-                        self.viewport(&mut cols[1], true);
-                    });
+                    if matches!(self.brush, Brush::Depth | Brush::Extrude) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add(DragValue::new(&mut self.depth).range(1..=n).prefix(
+                                if self.brush == Brush::Depth {
+                                    "Thickness  "
+                                } else {
+                                    "Extend  "
+                                },
+                            ));
+                            ui.label("Slice");
+                            let axis = ["X", "Y", "Z"][self.axis];
+                            ui.selectable_value(&mut self.alignment, -1, format!("-{axis}"));
+                            ui.selectable_value(&mut self.alignment, 0, "Center");
+                            ui.selectable_value(&mut self.alignment, 1, format!("+{axis}"));
+                        });
+                    }
+                    if self.full_model {
+                        ui.horizontal_wrapped(|ui| {
+                            for (i, name) in ["X Side", "Y Top", "Z Front"].into_iter().enumerate()
+                            {
+                                ui.selectable_value(&mut self.axis, i, name);
+                            }
+                            ui.add(Slider::new(&mut self.layer, 0..=n - 1).text("Slice"));
+                        });
+                        self.viewport(ui, true);
+                    } else {
+                        ui.columns(2, |cols| {
+                            section(&mut cols[0], "SLICE");
+                            self.slice(&mut cols[0]);
+                            section(&mut cols[1], "3D EDITOR");
+                            self.viewport(&mut cols[1], true);
+                        });
+                    }
                 } else {
                     if !self.playing() {
                         ui.horizontal_wrapped(|ui| {
@@ -1207,6 +1289,9 @@ impl Studio {
                     }
                 });
             });
+        }
+        if !self.design || self.playing() {
+            self.pull = None;
         }
         if !self.playing() {
             self.commit(ctx.input(|i| i.pointer.any_down()));

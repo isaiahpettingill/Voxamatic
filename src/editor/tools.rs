@@ -7,7 +7,7 @@ pub(super) struct Canvas {
     pub view: View,
 }
 impl Canvas {
-    fn project(&self, p: [f32; 3]) -> Pos2 {
+    pub(super) fn project(&self, p: [f32; 3]) -> Pos2 {
         let [x, y, _] = self.view.project(p);
         self.rect.center() + vec2(x - W as f32 / 2., y - H as f32 / 2.) * self.scale
     }
