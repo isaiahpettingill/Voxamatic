@@ -1,0 +1,43 @@
+#ifndef VOX_H
+#define VOX_H
+// Freestanding wasm32. Import env.vox. No pointers cross the ABI.
+extern int vox(int,int,int,int,int,int);
+enum { UP=1, LEFT=2, DOWN=4, RIGHT=8, X=16, Y=32, A=64, B=128,
+       L1=256, R1=512, START=1024, SELECT=2048 };
+static inline int held(void){return vox(0,0,0,0,0,0);}
+static inline int pressed(void){return vox(1,0,0,0,0,0);}
+static inline int ticks(void){return vox(2,0,0,0,0,0);}
+static inline int asset(int id){return vox(3,id,0,0,0,0)-1;}
+static inline int pos(int id,int axis){return vox(4,id,axis,0,0,0);}
+static inline int velocity(int id,int x,int y,int z){return vox(5,id,x,y,z,0);}
+static inline int kick(int id,int x,int y,int z){return vox(5,id,x,y,z,1);}
+static inline int spawn(int model,int x,int y,int z,int dynamic){return vox(6,model,x,y,z,dynamic);}
+static inline int despawn(int id){return vox(7,id,0,0,0,0);}
+static inline int strike(int id,int x,int y,int z,int radius){return vox(8,id,x,y,z,radius);}
+static inline void camera(int x,int y,int z){vox(9,x,y,z,0,0);}
+static inline int contact(int id,int other){return vox(10,id,other,0,0,0);}
+static inline int random_int(void){return vox(11,0,0,0,0,0);}
+static inline int speed(int id,int axis){return vox(12,id,axis,0,0,0);}
+static inline int next_id(int after){return vox(13,after,0,0,0,0);}
+static inline int teleport(int id,int x,int y,int z){return vox(14,id,x,y,z,0);}
+static inline int set_asset(int id,int model){return vox(15,id,model,0,0,0);}
+static inline void label(int x,int y,const char *text,int rgb){
+    while (*text) {
+        unsigned word = 0;
+        for (unsigned i=0; i<4 && *text; ++i)
+            word |= (unsigned)(unsigned char)*text++ << (8*i);
+        vox(19,x,y,(int)word,rgb,0);
+        x+=36;
+    }
+}
+static inline int follow(int id,int x,int y,int z,int lead_ms){return vox(17,id,x,y,z,lead_ms);}
+static inline int nearest_breakable(int id,int radius){return vox(18,id,radius,0,0,0);}
+// Queued writes return acceptance only. Use synchronous calls for results.
+enum vx_priority { VX_INPUT=1, VX_NORMAL=2, VX_BACKGROUND=3 };
+enum vx_write { VX_MOTION=5, VX_SPAWN=6, VX_DESPAWN=7, VX_STRIKE=8,
+                VX_CAMERA=9, VX_TELEPORT=14, VX_SET_ASSET=15, VX_FOLLOW=17 };
+static inline int vx_queue(enum vx_priority priority, enum vx_write op,
+                           int a,int b,int c,int d,int e) {
+    return vox((priority<<8)|op,a,b,c,d,e);
+}
+#endif

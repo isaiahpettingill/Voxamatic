@@ -1,0 +1,70 @@
+"""Run in CI with the locally built Pages directory served on loopback."""
+from threading import Thread
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from functools import partial
+from playwright.sync_api import sync_playwright
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory="target/site"))
+Thread(target=server.serve_forever, daemon=True).start()
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+    page = browser.new_page(viewport={"width": 1280, "height": 800})
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda msg: print(msg.type, msg.text[:800]))
+    try:
+        page.goto(f"http://127.0.0.1:{server.server_port}")
+        page.wait_for_selector("canvas[data-ready]", timeout=45000)
+        page.locator("canvas").focus()
+        page.keyboard.press("F8", delay=50)
+        page.wait_for_selector('canvas[data-playing="true"]', timeout=15000)
+        page.keyboard.down("d")
+        page.wait_for_function("Number(document.querySelector('canvas').dataset.tick) > 18")
+        page.keyboard.up("d")
+        for _ in range(3):
+            tick = int(page.locator("canvas").get_attribute("data-tick"))
+            page.keyboard.press("k", delay=40)
+            page.wait_for_function("t => Number(document.querySelector('canvas').dataset.tick) >= t+3", arg=tick, timeout=10000)
+            assert page.locator("canvas").get_attribute("data-playing") == "true"
+        page.keyboard.press("Escape")
+        page.wait_for_selector('canvas[data-playing="false"]', timeout=15000)
+        page.wait_for_timeout(400)
+        page.screenshot(path="target/studio.png")
+        page.mouse.dblclick(64,140)
+        page.wait_for_timeout(500)
+        page.screenshot(path="target/voxels.png")
+        # Recolor the visible model directly, then undo the edit.
+        page.mouse.click(850, 431, delay=70)
+        page.wait_for_selector('canvas[data-dirty="true"]', timeout=5000)
+        page.keyboard.press("Control+z")
+        page.wait_for_selector('canvas[data-dirty="false"]', timeout=5000)
+        page.mouse.click(557, 81)
+        page.wait_for_timeout(300)
+        page.screenshot(path="target/depth.png")
+        page.mouse.click(635, 81)
+        page.mouse.move(815, 469)
+        page.wait_for_timeout(300)
+        page.screenshot(path="target/extrude.png")
+        page.mouse.click(346, 26)
+        page.wait_for_timeout(350)
+        page.screenshot(path="target/code.png")
+        def load_ts(source):
+            page.locator('input[type=file]').set_input_files(
+                {"name":"main.ts","mimeType":"text/plain","buffer":source.encode()})
+            page.wait_for_timeout(350)
+            page.keyboard.press("F8", delay=50)
+        load_ts("export function update(): void { broken }")
+        page.wait_for_selector('canvas[data-build="error"]',timeout=30000)
+        page.wait_for_timeout(300)
+        page.screenshot(path="target/diagnostic.png")
+        load_ts('import { player } from "./vox";\nexport function update(): void { player.move(); player.follow(); }')
+        page.wait_for_selector('canvas[data-playing="true"][data-build="ok"]',timeout=30000)
+        page.wait_for_function("Number(document.querySelector('canvas').dataset.tick) > 3")
+        page.keyboard.press("Escape")
+        page.wait_for_selector('canvas[data-playing="false"]')
+        assert not errors, errors
+    finally:
+        if not page.is_closed():
+            print(page.locator("header").inner_text(), errors)
+            page.screenshot(path="target/final.png",timeout=5000)
+        browser.close()

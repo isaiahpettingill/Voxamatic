@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Voxamatic
+Comment=Build and play voxel cartridges
+Exec=voxamatic %f
+Icon=voxamatic
+Categories=Game;
+Terminal=false
+MimeType=application/x-vxgame;
+StartupWMClass=voxamatic

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voxamatic Studio</title>
+<style>
+body{margin:0;background:#232735;color:#edeff7;font:15px system-ui;display:flex;flex-direction:column;height:100dvh}
+header{display:flex;padding:8px 14px;gap:16px;align-items:center;flex-wrap:wrap}
+header[hidden]{display:none}
+a{color:#8ae2d3}main{flex:1;min-height:0;position:relative}canvas{width:100%;height:100%;position:absolute}
+</style>
+<header>
+
+<input hidden type="file" accept=".vxgame,.ts">
+<span role="status">Starting studio…</span>
+
+</header>
+<main><canvas id="studio"></canvas></main>
+<script type="module">
+import init,{launch,keys,load_game,load_source} from "./voxamatic.js";
+const canvas=document.querySelector("canvas"), status=document.querySelector("span"), picker=document.querySelector("input"), header=document.querySelector("header");
+window.openVx=()=>picker.click();
+let held=0, playing=false, dirty=false;
+window.compileVx=(source,sdk)=>new Promise((resolve,reject)=>{
+  canvas.dataset.build="running";
+  const worker=new Worker("./compiler.js",{type:"module"});
+  const timer=setTimeout(()=>finish(null,"Compiler timed out"),60000);
+  function finish(bytes,error){
+    canvas.dataset.build=error?"error":"ok";
+    clearTimeout(timer);worker.terminate();
+    if(error)reject(error);else resolve(bytes);
+  }
+  worker.onmessage=({data})=>{
+    if(data.ready) worker.postMessage({source,sdk});
+    else finish(data.bytes,data.error);
+  };
+  worker.onerror=e=>finish(null,e.message||"Could not load compiler");
+});
+window.downloadVx=bytes=>download(bytes,"game.vxgame","application/zip");
+window.downloadSource=text=>download(text,"main.ts","text/plain");
+function download(bytes,name,type){
+  const link=document.createElement("a");
+  link.href=URL.createObjectURL(new Blob([bytes],{type}));
+  link.download=name; link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),5000);
+};
+window.vxState=(active,changed,tick)=>{
+  playing=active;dirty=changed;canvas.dataset.dirty=String(changed);
+  canvas.dataset.ready="true";canvas.dataset.playing=String(active);canvas.dataset.tick=String(tick);
+};
+const codes=["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","ShiftLeft","Space","Enter","AltRight"];
+try{
+  await init();await launch(canvas);
+  header.hidden=true;
+  picker.onchange=async()=>{
+    const f=picker.files[0];picker.value="";
+    if(!f || (dirty&&!confirm("Discard unsaved changes?")))return;
+    try{
+      if(f.name.toLowerCase().endsWith(".ts")){
+        if(f.size>1048576)throw Error("Source exceeds 1 MiB");
+        load_source(await f.text());
+      }else{
+        if(f.size>33554432)throw Error("Cartridge exceeds 32 MiB");
+        load_game(new Uint8Array(await f.arrayBuffer()));
+      }
+      header.hidden=true; canvas.focus();
+    }catch(e){header.hidden=false;status.textContent=String(e)}
+  };
+  for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
+    if(e.code==="F8" || (e.code==="KeyS" && (e.ctrlKey||e.metaKey)))e.preventDefault();
+    const i=codes.indexOf(e.code);
+    if(i>=0){
+      if(playing && document.activeElement===canvas)e.preventDefault();
+      held=event==="keydown"?held|(1<<i):held&~(1<<i);
+    }
+    keys(held,e.code==="Escape"&&event==="keydown");
+  },true);
+  window.addEventListener("blur",()=>keys(held=0,false));
+  window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
+}catch(e){status.textContent="Studio failed to start. "+e;console.error(e)}
+</script>
+</html>

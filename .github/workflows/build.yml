@@ -1,0 +1,147 @@
+name: Build and publish
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  VOXAMATIC_VERSION: 0.1.${{ github.run_number }}
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.20.0'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick libxkbcommon-x11-0 mesa-vulkan-drivers clang lld desktop-file-utils xvfb libgl1-mesa-dri
+          rustup target add wasm32-unknown-unknown
+      - run: |
+          npm ci --ignore-scripts
+          npm run compiler -- --desktop
+          cargo fmt --all --check
+          cargo test --locked --release --workspace
+          cargo build --locked --release
+          for lang in assemblyscript c rust; do
+            target/release/voxamatic new "$RUNNER_TEMP/$lang" "$lang"
+            if [[ $lang == assemblyscript ]]; then
+              target/release/voxamatic build "$RUNNER_TEMP/$lang"
+            else
+              make -B -C "$RUNNER_TEMP/$lang"
+            fi
+            target/release/voxamatic pack "$RUNNER_TEMP/$lang"
+            target/release/voxamatic --check "$RUNNER_TEMP/$lang/game.wasm"
+          done
+          cp "$RUNNER_TEMP/assemblyscript/game.vxgame" target/Pier.vxgame
+          bash packaging/linux.sh
+          timeout 60 xvfb-run -a target/Voxamatic-x86_64.AppImage --appimage-extract-and-run --smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64
+          path: |
+            target/*.AppImage
+            target/Pier.vxgame
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.20.0'
+      - run: npm ci --ignore-scripts
+      - run: npm run compiler -- --desktop
+      - run: cargo build --release --locked
+      - shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $compiler)) { choco install nsis --yes --no-progress }
+          & $compiler packaging\windows.nsi
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $setup = Start-Process target\Voxamatic-Setup-x64.exe -ArgumentList /S -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { exit 1 }
+          $bin = "$env:LOCALAPPDATA\Programs\Voxamatic\voxamatic.exe"
+          $test = Start-Process $bin -ArgumentList "--check examples/pier.wasm" -Wait -PassThru
+          if ($test.ExitCode -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: target/Voxamatic-Setup-x64.exe
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.20.0'
+      - run: |
+          rustup target add wasm32-unknown-unknown
+          cli=wasm-bindgen-0.2.130-x86_64-unknown-linux-musl
+          if curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/$cli.tar.gz" -o "$RUNNER_TEMP/cli.tgz"; then
+            tar -xzf "$RUNNER_TEMP/cli.tgz" -C "$RUNNER_TEMP" "$cli/wasm-bindgen"
+            export PATH="$RUNNER_TEMP/$cli:$PATH"
+          else
+            cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          fi
+          bash packaging/web.sh
+      - name: Smoke test web editor and game
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pw"
+          source "$RUNNER_TEMP/pw/bin/activate"
+          python -m pip install playwright
+          python -m playwright install chromium
+          python packaging/smoke.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-screen
+          path: target/*.png
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: target/site
+  pages:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: web
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency: pages
+    steps:
+      - uses: actions/configure-pages@v5
+      - uses: actions/deploy-pages@v4
+        id: deployment
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [linux, windows, web]
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-x64'
+          merge-multiple: true
+          path: dist
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/*
+      - run: |
+          cd dist
+          sha256sum *.exe *.AppImage *.vxgame > SHA256SUMS
+          tag="v${VOXAMATIC_VERSION}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Preserving published release $tag"
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --generate-notes ./*
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}

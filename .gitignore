@@ -2,3 +2,4 @@
 /scene.json
 /game.wasm
 *.tmp
+/node_modules
