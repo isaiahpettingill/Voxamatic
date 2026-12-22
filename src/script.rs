@@ -292,7 +292,7 @@ impl Game {
         }
         Ok(game)
     }
-    pub(crate) fn audio(&self) -> Option<cpal::Stream> {
+    pub(crate) fn audio(&self) -> Option<crate::audio::Output> {
         self.store.data().synth.open()
     }
     pub fn view(&self) -> Option<[f32; 3]> {

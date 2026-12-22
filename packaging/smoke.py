@@ -79,10 +79,12 @@ with sync_playwright() as pw:
         page.wait_for_selector('canvas[data-playing="false"]')
         load_ts(Path("examples/target.ts").read_text())
         page.wait_for_selector('canvas[data-playing="true"][data-build="ok"]',timeout=30000)
+        page.evaluate("window.hasSound = false")
         page.keyboard.press("k", delay=50)
         tick = int(page.locator("canvas").get_attribute("data-tick"))
         page.wait_for_function("t => Number(document.querySelector('canvas').dataset.tick) >= t+26", arg=tick)
         page.screenshot(path="target/impact.png")
+        page.wait_for_function("window.hasSound", timeout=5000)
         assert not errors, errors
     finally:
         if not page.is_closed():

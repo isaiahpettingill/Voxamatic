@@ -140,7 +140,7 @@ pub struct Studio {
     play_view: View,
     script_view: Option<[f32; 3]>,
     follow_speed: f32,
-    audio: Option<cpal::Stream>,
+    audio: Option<crate::audio::Output>,
     muted: bool,
     game: Option<Game>,
     pub keys: i32,

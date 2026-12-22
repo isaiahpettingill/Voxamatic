@@ -1,5 +1,5 @@
 // Load this script with the Snake scene. Fire at the cherry with K.
-import { player, body, pressed, A, ticks, hit, hitAt, text, voxel, worldText, view } from "./vox";
+import { player, body, tone, voice, pressed, A, ticks, hit, hitAt, text, voxel, worldText, view } from "./vox";
 
 let shot = 0, fired = 0, flash = 0, x = 0, y = 0, z = 0;
 
@@ -20,6 +20,7 @@ export function update(): void {
     x = other.x + hitAt(shot, 0);
     y = other.y + hitAt(shot, 1);
     z = other.z + hitAt(shot, 2);
+    tone(1600, 8, voice(3, 3), 1, 8);
     flash = 30;
     shot = 0;
   }

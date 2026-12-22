@@ -309,6 +309,7 @@ impl Studio {
                         ("player.face(1)", "Face south (0 = east)"),
                         ("player.turn()", "Turn 90 degrees on Y"),
                         ("player.flip(0)", "Mirror on X"),
+                        ("player.play(0)", "Loop animation 0"),
                         ("player.jump()", "Jump on contact"),
                         ("player.follow()", "Follow with the camera"),
                         ("player.smash()", "Hit a nearby breakable"),
@@ -331,8 +332,19 @@ impl Studio {
                         ("text(\"Hello\")", "Draw a label"),
                         ("voxel(0, 8, 0, 0xff8844)", "Draw one voxel for a tick"),
                         ("player.shoot(90, 0, 0)", "Shoot along X"),
+                        ("trajectory(shot, 80, 120)", "Gravity and lifetime in ticks"),
+                        ("debrisLifetime(300)", "Clear debris after 5 seconds"),
                         ("hit(shot)", "Body struck this tick"),
                         ("ticks()", "Elapsed simulation ticks"),
+                    ][..],
+                ),
+                (
+                    "SOUND • 4 CHIPS",
+                    &[
+                        ("tone(440, 12)", "Play A for 12 ticks"),
+                        ("voice(2, 3)", "Noise on chip 2"),
+                        ("sound(0, 0, -2, 3, 4)", "Fade and sweep pulse 0"),
+                        ("waveSample(1, 4, 15)", "Set sample 4 on chip 1"),
                     ][..],
                 ),
             ] {

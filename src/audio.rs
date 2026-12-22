@@ -6,6 +6,40 @@ use std::sync::{
     Arc,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type Output = cpal::Stream;
+
+// CPAL schedules overlapping Web Audio buffers. Closing the context from
+// Stop leaves their completion handlers trying to queue into a closed context.
+// Keep a single stream for the page and switch the active cartridge instead.
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static STREAM:std::cell::RefCell<Option<cpal::Stream>>=const {std::cell::RefCell::new(None)};
+    static PLAYING:std::cell::RefCell<Option<Synth>>=const {std::cell::RefCell::new(None)};
+}
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct Output {
+    synth: Synth,
+}
+#[cfg(target_arch = "wasm32")]
+impl Drop for Output {
+    fn drop(&mut self) {
+        PLAYING.with_borrow_mut(|current| {
+            if current
+                .as_ref()
+                .is_some_and(|s| Arc::ptr_eq(&s.0, &self.synth.0))
+            {
+                *current = None;
+                STREAM.with_borrow(|stream| {
+                    if let Some(stream) = stream {
+                        let _ = stream.pause();
+                    }
+                });
+            }
+        });
+    }
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct Synth(Arc<[Chip; 4]>);
 struct Chip {
@@ -60,7 +94,28 @@ impl Synth {
         chip.trigger[n].store(bits, Ordering::Release);
         1
     }
-    pub fn open(&self) -> Option<cpal::Stream> {
+    #[cfg(target_arch = "wasm32")]
+    pub fn open(&self) -> Option<Output> {
+        STREAM.with_borrow_mut(|stream| {
+            if let Some(s) = stream {
+                // Resume the existing schedule. Calling play again would start
+                // a second pair of buffer callbacks.
+                let cpal::platform::StreamInner::WebAudio(web) = s.as_inner();
+                let _ = web.audio_context().resume().ok()?;
+            } else {
+                *stream = Some(self.device_stream()?);
+            }
+            PLAYING.with_borrow_mut(|p| *p = Some(self.clone()));
+            Some(Output {
+                synth: self.clone(),
+            })
+        })
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open(&self) -> Option<Output> {
+        self.device_stream()
+    }
+    fn device_stream(&self) -> Option<cpal::Stream> {
         let device = cpal::default_host().default_output_device()?;
         let config = device.default_output_config().ok()?;
         match config.sample_format() {
@@ -75,7 +130,10 @@ impl Synth {
         device: cpal::Device,
         config: cpal::StreamConfig,
     ) -> Option<cpal::Stream> {
+        #[cfg(not(target_arch = "wasm32"))]
         let synth = self.clone();
+        #[cfg(target_arch = "wasm32")]
+        let mut previous = None::<Synth>;
         let rate = config.sample_rate.0;
         let channels = config.channels as usize;
         let mut mixer = Mixer::default();
@@ -83,6 +141,21 @@ impl Synth {
             .build_output_stream(
                 &config,
                 move |samples: &mut [T], _| {
+                    #[cfg(target_arch = "wasm32")]
+                    let synth = {
+                        let Some(active) = PLAYING.with_borrow(Clone::clone) else {
+                            samples.fill(T::from_sample(0.0));
+                            return;
+                        };
+                        if !previous
+                            .as_ref()
+                            .is_some_and(|p| Arc::ptr_eq(&p.0, &active.0))
+                        {
+                            mixer = Mixer::default();
+                            previous = Some(active.clone());
+                        }
+                        active
+                    };
                     mixer.sync(&synth, rate);
                     for frame in samples.chunks_exact_mut(channels) {
                         let [l, r] = mixer.next();
