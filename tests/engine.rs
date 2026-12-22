@@ -273,21 +273,52 @@ fn input_and_priority_batches_precede_physics() {
 }
 
 #[test]
-fn assemblyscript_demo_responds_before_physics() {
-    let mut game = Game::new(&Scene::sample(), include_bytes!("../examples/starter.wasm")).unwrap();
-    game.frame(128, 128, 0., None).unwrap();
-    assert_eq!(game.world().tick, 0);
-    assert_eq!(game.world().entities.len(), 54);
-    game.step(128, 0).unwrap();
-    assert_eq!(game.world().entities.len(), 54);
-    assert!(game
-        .hud()
-        .iter()
-        .map(|g| g.ch)
-        .collect::<String>()
-        .starts_with("PIER"));
-    game.step(8, 0).unwrap();
-    assert!(game.world().velocity(1).unwrap()[0] > 0.);
+fn orchard_growth_boost_pause_and_retry() {
+    let scene = Scene::orchard();
+    let mut g = Game::new(&scene, include_bytes!("../examples/starter.wasm")).unwrap();
+    let head = |game: &Game| game.world().position(&game.world().entities[&1]);
+    let hud = |game: &Game| game.hud().iter().map(|g| g.ch).collect::<String>();
+    g.step(0, 0).unwrap();
+    assert!(hud(&g).contains("WASD"));
+    // Four boosted moves pick up the cherry and double its value.
+    for _ in 0..19 {
+        g.step(8 | 512, 0).unwrap();
+    }
+    assert_eq!(head(&g), [8., 0., 0.]);
+    assert_eq!(g.world().entities.len(), scene.objects.len() + 5);
+    assert!(hud(&g).contains("SCORE20BEST20"));
+    g.step(1024, 0).unwrap();
+    for _ in 0..30 {
+        g.step(0, 0).unwrap();
+    }
+    assert_eq!(head(&g), [8., 0., 0.]);
+    assert!(hud(&g).contains("PAUSED"));
+    g.step(1024, 0).unwrap();
+    for _ in 0..105 {
+        g.step(0, 0).unwrap();
+    }
+    assert!(hud(&g).contains("CRASH"));
+    g.step(512, 0).unwrap();
+    assert!(hud(&g).contains("SCORE0BEST20"));
+    assert_eq!(g.world().entities.len(), scene.objects.len());
+    assert_eq!(head(&g), [-24., 0., 0.]);
+}
+
+#[test]
+fn orchard_buffers_corners_and_ignores_reversals() {
+    let mut g = Game::new(
+        &Scene::orchard(),
+        include_bytes!("../examples/starter.wasm"),
+    )
+    .unwrap();
+    g.step(8, 0).unwrap();
+    for key in [2, 1, 2] {
+        g.frame(key, key, 0., None).unwrap();
+    }
+    for _ in 0..28 {
+        g.step(0, 0).unwrap();
+    }
+    assert_eq!(g.world().position(&g.world().entities[&1]), [-24., 0., -8.]);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -297,7 +328,7 @@ fn source_save_does_not_overwrite_external_edits() {
     let dir = tempfile::tempdir().unwrap();
     let p = Project::create(dir.path(), "assemblyscript").unwrap();
     let text = p.source_text().unwrap();
-    assert!(text.contains("player.move"));
+    assert!(text.contains("Orchard Rush"));
     p.write_source(&text, "// changed").unwrap();
     assert!(p.write_source(&text, "// stale").is_err());
     assert_eq!(p.source_text().unwrap(), "// changed");

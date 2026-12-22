@@ -1,0 +1,203 @@
+// Orchard Rush • edit these values to change the pace.
+import { Body, body, spawn, view, text, random, held, pressed,
+         UP, LEFT, DOWN, RIGHT, R1, START, A } from "./vox";
+
+const STEP = 14, BOOST = 6, GOLD_TIME = 240;
+const WIDTH = 16, CELLS = WIDTH * 10;
+const READY = 0, RUN = 1, PAUSE = 2, CRASH = 3, WIN = 4;
+const EAST = 0, SOUTH = 1, WEST = 2, NORTH = 3;
+const GREEN = 0xb9ee69, WHITE = 0xfff3de, RED = 0xff7085, GOLD = 0xffce61;
+
+const snake = [body(1), body(2), body(3), body(4)];
+const fruit = body(5);
+const cells = new StaticArray<i32>(CELLS);
+const sparks = new Array<Body>();
+let state = READY, dir = EAST, turn = -1, second = -1;
+let food = 89, clock = 0, phase = 0, gold = 0;
+let score = 0, best = 0, combo = 0, chain = 0;
+let burst = 0, origin = 0, gain = 0;
+
+function x(cell: i32): i32 { return (cell % WIDTH - 8) * 8; }
+function z(cell: i32): i32 { return (cell / WIDTH - 5) * 8; }
+
+export function init(): void {
+  view(0, 56, 445);
+  reset();
+}
+
+function reset(): void {
+  while (snake.length > 4) snake.pop().remove();
+  while (sparks.length) sparks.pop().remove();
+  state = READY;
+  dir = EAST;
+  turn = second = -1;
+  score = clock = phase = gold = combo = chain = burst = 0;
+  for (let i = 0; i < 4; ++i) {
+    cells[i] = 85 - i;
+    snake[i].teleport(x(cells[i]), 0, z(cells[i]));
+  }
+  snake[0].asset = EAST;
+  food = 89;
+  fruit.asset = 5;
+  fruit.teleport(x(food), 0, z(food));
+}
+
+// Keep two corners in order, even when both keys arrive within one step.
+function steer(d: i32): void {
+  if (state == READY) {
+    state = RUN;
+    if (d == WEST) {
+      for (let i = 0; i < 4; ++i) cells[i] = 85 + i;
+    }
+    dir = d;
+    clock = STEP;
+  } else if (state == RUN) {
+    const last = turn < 0 ? dir : turn;
+    if ((last & 1) == (d & 1)) return;
+    if (turn < 0) turn = d;
+    else if (second < 0) second = d;
+  }
+}
+
+export function input(): void {
+  if (state >= CRASH) {
+    if (pressed(START | R1 | A)) reset();
+    return;
+  }
+  if (pressed(START)) {
+    if (state == RUN) state = PAUSE;
+    else if (state == PAUSE) state = RUN;
+    return;
+  }
+  if (pressed(UP)) steer(NORTH);
+  if (pressed(LEFT)) steer(WEST);
+  if (pressed(DOWN)) steer(SOUTH);
+  if (pressed(RIGHT)) steer(EAST);
+}
+
+// Pick an empty cell in one pass, even when only one space is left.
+const occupied = new StaticArray<bool>(CELLS);
+function scatter(): void {
+  for (let i = 0; i < CELLS; ++i) occupied[i] = false;
+  for (let i = 0; i < snake.length; ++i) occupied[cells[i]] = true;
+  let skip = random(CELLS - snake.length);
+  for (let i = 0; i < CELLS; ++i) {
+    if (!occupied[i] && skip-- == 0) {
+      food = i;
+      break;
+    }
+  }
+  gold = (snake.length - 3) % 3 == 0 ? GOLD_TIME : 0;
+  fruit.asset = gold ? 6 : 5;
+  fruit.teleport(x(food), 0, z(food));
+}
+
+function eat(): void {
+  combo = chain > 0 ? min(5, combo + 1) : 1;
+  chain = 180;
+  gain = (gold ? 50 : 10) * combo * (held(R1) ? 2 : 1);
+  score += gain;
+  best = max(best, score);
+  origin = food;
+  burst = 24;
+  while (sparks.length < 4) sparks.push(spawn(7, x(food), 7, z(food), false));
+  if (snake.length == CELLS) {
+    state = WIN;
+    fruit.teleport(0, -100, 0);
+  } else scatter();
+}
+
+function advance(): void {
+  if (turn >= 0) {
+    dir = turn;
+    turn = second;
+    second = -1;
+  }
+  const head = cells[0];
+  const col = head % WIDTH;
+  const next = head + (dir == EAST ? 1 : dir == WEST ? -1 : dir == NORTH ? -WIDTH : WIDTH);
+  if (next < 0 || next >= CELLS || (col == 0 && dir == WEST) || (col == WIDTH - 1 && dir == EAST)) {
+    state = CRASH;
+    return;
+  }
+
+  // The old tail vacates its square on this step.
+  for (let i = 1; i < snake.length - 1; ++i) {
+    if (cells[i] == next) {
+      state = CRASH;
+      return;
+    }
+  }
+  if (next == food) snake.push(spawn(4, 0, 0, 0, false));
+  for (let i = snake.length - 1; i > 0; --i) cells[i] = cells[i - 1];
+  cells[0] = next;
+  if (snake[0].asset != dir) snake[0].asset = dir;
+  for (let i = 0; i < snake.length; ++i) {
+    snake[i].teleport(x(cells[i]), 0, z(cells[i]));
+  }
+  if (next == food) eat();
+}
+
+function animate(): void {
+  if (++phase % 12 == 0) fruit.teleport(x(food), (phase / 12) % 2, z(food));
+  if (!burst) return;
+  const r = (24 - burst) / 2;
+  for (let i = 0; i < 4; ++i) {
+    sparks[i].teleport(x(origin) + 3 + (i & 1 ? r : -r),
+      7 + r - r*r/10, z(origin) + 3 + (i & 2 ? r : -r));
+  }
+  if (--burst == 0) while (sparks.length) sparks.pop().remove();
+}
+
+// Draw digits without allocating strings during play.
+const digits = ["0","1","2","3","4","5","6","7","8","9"];
+function numberAt(n: i32, right: i32, y: i32, color: i32): void {
+  if (n >= 10) numberAt(n / 10, right - 9, y, color);
+  text(digits[n % 10], right, y, color);
+}
+
+export function update(): void {
+  if (state == RUN) {
+    if (gold && --gold == 0) fruit.asset = 5;
+    if (chain) --chain;
+    const pace = max(8, STEP - (snake.length - 4) / 3);
+    if (++clock >= (held(R1) ? BOOST : pace)) {
+      clock = 0;
+      advance();
+    }
+  }
+  if (state <= RUN) animate();
+
+  text("ORCHARD RUSH", 30, 9, GREEN);
+  text("SCORE", 221, 9, WHITE);
+  numberAt(score, 321, 9, GOLD);
+  text("BEST", 491, 9, WHITE);
+  numberAt(best, 599, 9, GOLD);
+  if (chain) {
+    text("x", 344, 9, GREEN);
+    numberAt(combo, 353, 9, GREEN);
+  }
+  if (burst && state == RUN) {
+    text("+", 375, 9, GOLD);
+    numberAt(gain, 402, 9, GOLD);
+  }
+  if (state == READY) text("WASD TO START    EAT FRUIT    AVOID YOUR TAIL", 117, 388, WHITE);
+  else if (state == PAUSE) text("PAUSED    ENTER TO RESUME", 207, 388, GOLD);
+  else if (state >= CRASH) {
+    text(state == WIN ? "BOARD CLEAR!" : "CRASH!", 146, 388, state == WIN ? GREEN : RED);
+    text("SPACE TO PLAY AGAIN", 302, 388, WHITE);
+  } else {
+    text(held(R1) ? "BOOST x2" : "SPACE: BOOST x2", 30, 388, held(R1) ? GREEN : WHITE);
+    if (gold) {
+      text("GOLD x5   s", 188, 388, GOLD);
+      numberAt((gold + 59) / 60, 269, 388, GOLD);
+    }
+    if (chain) {
+      const tenths = (chain + 5) / 6;
+      text("CHAIN  . s", 329, 388, GREEN);
+      numberAt(tenths / 10, 383, 388, GREEN);
+      numberAt(tenths % 10, 401, 388, GREEN);
+    }
+    text("ENTER: PAUSE", 498, 388, WHITE);
+  }
+}

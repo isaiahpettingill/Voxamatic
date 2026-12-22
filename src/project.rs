@@ -125,7 +125,11 @@ impl Project {
             source: Some(source.into()),
             meta: Metadata::default(),
         };
-        let mut scene = Scene::sample();
+        let mut scene = if source == "main.ts" {
+            Scene::orchard()
+        } else {
+            Scene::sample()
+        };
         scene.meta.title = root
             .file_name()
             .unwrap_or_default()
@@ -133,7 +137,7 @@ impl Project {
             .into_owned();
         p.save(&scene)?;
         if source == "main.ts" {
-            fs::write(root.join(source), include_str!("../examples/pier.ts"))?;
+            fs::write(root.join(source), include_str!("../examples/orchard.ts"))?;
             fs::write(root.join("vox.ts"), include_str!("../sdk/vox.ts"))?;
             fs::write(
                 root.join("game.wasm"),

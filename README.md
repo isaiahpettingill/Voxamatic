@@ -2,9 +2,15 @@
 
 A Rust voxel studio and game runtime. [Open Studio on GitHub Pages](https://isaiahpettingill.github.io/Voxamatic/) or [download a desktop release](https://github.com/isaiahpettingill/Voxamatic/releases/latest).
 
-## Play Pier
+## Play Orchard Rush
 
-Select **Play** or press F8. Walk to a crate and press K. Use L to drop a new crate, Space to jump, Left Shift to run, and Enter to reset the player. Escape returns to the unchanged scene. Right drag orbits the camera. Scroll to zoom. The Camera menu controls follow speed and optional whole-voxel movement.
+Press **F8**, then **D** to take the first cherry. Use **WASD** to steer. Each bite grows your snake. Keep clear of the rim and your tail. Fill all 160 squares to win.
+
+- Hold **Space** to sprint. A bite at sprint speed scores double.
+- Eat again within three seconds to build a multiplier up to 5×. Every third fruit starts gold for four seconds and is worth five times as much.
+- Press **Enter** to pause or resume. After a crash, press **Space** and choose a direction to retry. The best score lasts until you leave Play with **Esc**.
+
+The [starter script](examples/orchard.ts) uses the first four placements for the snake and the fifth for the fruit. Edit their models in **Voxels**. Change STEP, BOOST, and GOLD_TIME in **Code** to tune the game. The C and Rust templates still use the Pier physics scene.
 
 | Controller | Keyboard | Mask |
 |---|---|---|
@@ -17,7 +23,7 @@ The engine reads physical keys. The browser or OS can intercept reserved shortcu
 
 ## Create a project
 
-Run the installed executable as `voxamatic`, or use `cargo run --release --` in its place. With no arguments, Studio opens the current project or creates an AssemblyScript starter under the home directory in `Voxamatic/Pier`.
+Run the installed executable as `voxamatic`, or use `cargo run --release --` in its place. With no arguments, Studio opens the current project or creates an AssemblyScript starter under the home directory in `Voxamatic/Orchard Rush`.
 
 ```sh
 voxamatic new Orchard
@@ -45,7 +51,7 @@ export function update(): void {
 }
 ```
 
-The first placement is `player`. Give it a dynamic body. Use `body(2)` for the second placement. Asset indices start at zero. See [vox.ts](sdk/vox.ts) for all the functions and [Pier](examples/pier.ts) for a complete game. Studio compiles the entry file and its `./vox` import locally. Desktop packages include the compiler. **External editor** opens the source in the system application. Set `VOXAMATIC_EDITOR` to override it.
+The first placement is `player`. For the movement example above, give it a dynamic body. Use `body(2)` for the second placement. Asset indices start at zero. See [vox.ts](sdk/vox.ts) for all the functions and [Pier](examples/pier.ts) for the physics example. Studio compiles the entry file and its `./vox` import locally. Desktop packages include the compiler. **External editor** opens the source in the system application. Set `VOXAMATIC_EDITOR` to override it.
 
 In the browser, **Save** in Code downloads `main.ts`. **Export .vxgame** builds a playable cartridge. Keep the source file for future edits. To resume, open the cartridge, stop playback, then open the matching `.ts` file. The compiler runs in a browser worker. Source stays on the device.
 
@@ -93,7 +99,7 @@ Format 1 uses four root files. The manifest stores the metadata, numeric format 
 4. Open **World** and click an asset. Set **Y** and **Snap**, then click to place the preview. Hold Shift while stamping to use the height of the visible surface. Drag with the middle button to pan or the right button to orbit. Scroll to zoom. In **Select**, click an object and drag its X, Y or Z handle. Hold Shift for one-voxel steps. Click an instance in the grouped scene list to focus it. **Project** contains cartridge metadata and **Clear placements**. Undo restores the previous scene.
 5. Each placement can be fixed or dynamic. Solid holds the model together. Chunk detaches 4³ regions, Slice detaches horizontal layers and Voxel detaches individual cells. A script calls strike to apply damage. Detached groups become solid bodies. A strike over 512 pieces or the 4096-body simulation limit fails without changing the object.
 
-The world has no wall at the display edge. Rapier uses floating-point coordinates, so precision decreases far from the origin. Y is up. Dynamic bodies translate with locked rotation and continuous collision detection. The display clips to 192 × 112 × 192 voxels centered on the camera. Wgpu draws merged boxes with depth testing, directional light, edge highlights, distance haze and contact shadows for up to eight dynamic bodies. Browsers can use WebGPU or WebGL2. The 640 × 416 coordinate system sets the projection and HUD layout. The GPU rasterizes at the viewport resolution.
+Use `view(0, 56, 445)` to set yaw and pitch in degrees and zoom in percent. The world has no wall at the display edge. Rapier uses floating-point coordinates, so precision decreases far from the origin. Y is up. Dynamic bodies translate with locked rotation and continuous collision detection. The display clips to 192 × 112 × 192 voxels centered on the camera. Wgpu draws merged boxes with depth testing, directional light, edge highlights, distance haze and contact shadows for up to eight dynamic bodies. Browsers can use WebGPU or WebGL2. The 640 × 416 coordinate system sets the projection and HUD layout. The GPU rasterizes at the viewport resolution.
 
 ### Sculpt a model
 
