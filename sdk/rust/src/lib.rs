@@ -173,3 +173,9 @@ pub fn wave_sample(chip: i32, index: i32, value: i32) -> bool {
 pub fn sound(channel: i32, pan: i32, envelope: i32, sweep: i32, period: i32) -> bool {
     unsafe { vox(34, channel, pan, envelope, sweep, period) != 0 }
 }
+pub fn music(track: i32, repeat: bool) -> bool {
+    unsafe { vox(35, track, repeat as i32, 0, 0, 0) != 0 }
+}
+pub fn sfx(instrument: i32, note: i32, channel: i32, ticks: i32, level: i32) -> bool {
+    unsafe { vox(36, instrument, note, channel, ticks, level) != 0 }
+}

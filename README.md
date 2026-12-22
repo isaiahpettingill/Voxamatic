@@ -164,6 +164,19 @@ In **Voxels**, select **+ Frame** in the Animation panel. Pick a model of the sa
 
 Call `player.play(2)` once to start asset 2’s sequence. Call `player.play()` to freeze the current frame. The engine updates both geometry and collision shapes. It keeps the placement’s join and orientation. Damage stops the sequence so later frames cannot restore broken voxels. In C and Rust use `play_clip(id, 2)` or `play_clip(id, -1)`.
 
+## Music tracker
+
+Open **Music** in Studio. Snake includes an editable song. Press Space to listen. F8 runs the game. Save stores the score and instruments in the scene, including the copy in the cartridge. Older scenes open with an empty pattern.
+
+1. Choose a chip and click a cell. The four columns are the two pulse voices, wave and noise. All four chips play together. M mutes a voice and S solos it.
+2. Enter notes from C to B with `Z S X D C V G B H N J M`. Use minus and equals to change octaves. Click the piano to audition and double-click to enter a note. Arrow keys move the cursor. Delete clears a cell. Use Ctrl+C/X/V for a single note.
+3. Each cell displays pitch, instrument index, level and duration in 60 Hz ticks. Select a note, adjust the controls and click **Write**. A blank cell lets the previous note finish. A note with level zero cuts it off.
+4. In **Instrument**, use **+** to duplicate a patch before you change it. Select the wave channel and draw its 32 samples. Pulse and noise controls depend on the selected channel. Edits to an instrument apply to all notes that reference it.
+5. Each beat has four rows. **Repeat** links the same pattern again. **Clone** makes an independent copy. **+ New** inserts a blank pattern. Use **Up** and **Down** to arrange the song order. Enable **Loop pattern** to hear one section.
+6. Trigger the song once with `music(0)`. Use `music(0, false)` for one pass or `music(-1)` to stop. Play a patch directly with `sfx(0, 60, voice(0, 0), 10, 12)` for instrument 0, middle C, chip 0 pulse A, 10 ticks, level 12. C and Rust require all arguments. Keep a voice free for game sounds.
+
+The sequencer counts output samples with a fractional remainder. Changes take effect on subsequent notes. Each channel plays one note at a time.
+
 ## Sound and music
 
 The software mixer models four independent Game Boy-style chips. Each chip has four voices and its own 32-sample wave table. The interface uses Hz and game ticks. It does not emulate hardware registers or cycle timing.
@@ -195,7 +208,7 @@ export function update(): void {
 
 ## Write a cartridge
 
-See [the C header](sdk/vox.h), [Rust SDK](sdk/rust/src/lib.rs), [C demo](examples/pier.c), and [Rust demo](sdk/rust/examples/hop.rs). Export a zero-argument update function with no return value. Optional init runs once. The only host import is env.vox, with six i32 arguments (opcode and five operands) and one i32 result. No WASI imports are available. Each simulation tick calls update before advancing physics by 1/60 second. Studio shares a soft 6 ms time slice across simulation work in each rendered frame. At a host boundary, unfinished WASM resumes with the previous call’s result next frame. A single host operation or Rapier step can run past the deadline. There are no per-operation charges. The 16 MiB guest memory sandbox and a separate one-million-unit WASM watchdog per callback protect the player from runaway scripts.
+See [the C header](sdk/vox.h), [Rust SDK](sdk/rust/src/lib.rs), [C demo](examples/pier.c), and [Rust demo](sdk/rust/examples/hop.rs). Export a zero-argument update function with no return value. Optional init runs once. The only host import is env.vox, with six i32 arguments (opcode and five operands) and one i32 result. No WASI imports are available. Each simulation tick calls update before advancing physics by 1/60 second. Desktop Studio runs simulation on a worker. Key transitions wake it immediately. It combines pending presses, keeps the latest held state and publishes snapshots for rendering. The web build runs cooperatively on the browser thread. Both use a soft 6 ms simulation slice. The scheduler uses the previous solve time to defer physics to a fresh slice when needed. During catch-up, background writes share a quarter of the remaining slice after a solve. At a host boundary, unfinished WASM resumes with the previous call’s result next frame. A single host operation or Rapier step can run past the deadline. There are no per-operation charges. The 16 MiB guest memory sandbox and a separate one-million-unit WASM watchdog per callback protect the player from runaway scripts.
 
 Export an optional zero-argument `input` function to react to button changes before queued physics, even between simulation ticks. A suspended callback finishes first. The next `update` still receives the accumulated press edges. Handle each action in one callback to avoid applying it twice.
 

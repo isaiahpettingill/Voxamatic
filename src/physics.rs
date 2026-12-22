@@ -503,6 +503,9 @@ impl World {
             }
             self.debris.pop_front();
             self.remove(id);
+            if deadline.is_some_and(|d| web_time::Instant::now() >= d) {
+                break;
+            }
         }
         self.advance_animation();
         let focus = self.camera.map(|v| v.round() as i32);

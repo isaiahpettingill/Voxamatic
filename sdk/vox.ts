@@ -99,3 +99,7 @@ export function waveSample(chip:i32,index:i32,value:i32):void { host(33,chip,ind
 export function sound(channel:i32,pan:i32=0,envelope:i32=0,sweep:i32=0,period:i32=0):void {
   host(34,channel,pan,envelope,sweep,period);
 }
+export function music(track:i32=0,loop:bool=true):void { host(35,track,i32(loop),0,0,0); }
+export function sfx(instrument:i32,note:i32=60,channel:i32=0,ticks:i32=10,level:i32=10):void {
+  host(36,instrument,note,channel,ticks,level);
+}

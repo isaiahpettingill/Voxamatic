@@ -105,6 +105,7 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(false) => {
                 self.studio.keys = 0;
                 self.studio.edges = 0;
+                self.studio.send_input();
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(k) = event.physical_key {
@@ -116,6 +117,9 @@ impl ApplicationHandler for App {
                         self.studio.keys |= mask(k)
                     } else {
                         self.studio.keys &= !mask(k)
+                    }
+                    if mask(k) != 0 && !event.repeat {
+                        self.studio.send_input();
                     }
                 }
             }

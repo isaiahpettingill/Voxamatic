@@ -17,6 +17,7 @@ enum Task {
     Input,
     Update,
 }
+#[derive(Clone)]
 pub struct Glyph {
     pub x: i32,
     pub y: i32,
@@ -180,6 +181,35 @@ impl State {
             31 => self.synth.note(a, b, c, d, e),
             33 => self.synth.sample(a, b, c),
             34 => self.synth.configure(a, b, c, d, e),
+            35 => {
+                if a >= 0
+                    && self
+                        .synth
+                        .1
+                        .score
+                        .read()
+                        .unwrap()
+                        .as_ref()
+                        .is_none_or(|s| a as usize >= s.songs.len())
+                {
+                    return 0;
+                }
+                self.synth.1.play(a, b != 0);
+                1
+            }
+            36 => {
+                let bank = self.synth.1.score.read().unwrap();
+                let Some(p) = bank.as_ref().and_then(|s| s.patches.get(a as usize)) else {
+                    return 0;
+                };
+                crate::tracker::Note {
+                    patch: a as usize,
+                    key: b.clamp(0, 127) as u8,
+                    ticks: d.clamp(1, 255) as u8,
+                    level: e.clamp(0, 15) as u8,
+                }
+                .trigger(&self.synth, p, c)
+            }
             32 => {
                 w.debris_lifetime = a.max(0) as u32;
                 1
@@ -211,6 +241,7 @@ pub struct Game {
     paused: Option<(Task, TypedResumableInvocation<()>)>,
     pending_input: bool,
     physics_pending: bool,
+    last_solve: Duration,
     keys: i32,
     input_edges: i32,
     tick_edges: i32,
@@ -262,6 +293,7 @@ impl Game {
                 queues: Default::default(),
             },
         );
+        store.data().synth.1.publish(&scene.score);
         store.limiter(|s| &mut s.limits);
         store.set_fuel(WATCHDOG)?;
         let instance = linker.instantiate(&mut store, &module)?.start(&mut store)?;
@@ -281,6 +313,7 @@ impl Game {
             paused: None,
             pending_input: false,
             physics_pending: false,
+            last_solve: Duration::ZERO,
             keys: 0,
             input_edges: 0,
             tick_edges: 0,
@@ -292,8 +325,8 @@ impl Game {
         }
         Ok(game)
     }
-    pub(crate) fn audio(&self) -> Option<crate::audio::Output> {
-        self.store.data().synth.open()
+    pub(crate) fn synth(&self) -> crate::audio::Synth {
+        self.store.data().synth.clone()
     }
     pub fn view(&self) -> Option<[f32; 3]> {
         self.store.data().view
@@ -327,6 +360,9 @@ impl Game {
         self.input_edges |= pressed;
         self.tick_edges |= pressed;
         self.ticks += ticks;
+        let carried_solve = self.physics_pending;
+        let mut worked = false;
+        let mut background_due = false;
         loop {
             // Never re-enter a paused guest. Resume with the value already computed,
             // so even non-idempotent calls such as spawn run exactly once.
@@ -352,6 +388,17 @@ impl Game {
             } else if !self.store.data().queues[1].is_empty() {
                 self.batch(1);
             } else if self.physics_pending {
+                // Rapier is not resumable. If the previous solve would not fit,
+                // give this step a fresh slice. Always allow a first operation.
+                if worked
+                    && !carried_solve
+                    && deadline.is_some_and(|d| {
+                        d.saturating_duration_since(Instant::now()) < self.last_solve
+                    })
+                {
+                    break;
+                }
+                let started = Instant::now();
                 // Publish complete buffers after deferred writes. A paused guest
                 // must not expose half a label or drop effects from input().
                 let state = self.store.data_mut();
@@ -360,11 +407,16 @@ impl Game {
                 state.pending_hud.clear();
                 state.pending_fx.clear();
                 state.world.step_until(deadline);
+                self.last_solve = started.elapsed();
+                background_due = true;
                 self.physics_pending = false;
                 self.ticks -= 1.;
-            } else if !(self.store.data().queues[2].is_empty()
-                || self.ticks >= 1. && self.tick_edges != 0 && self.input.is_none())
+            } else if !self.store.data().queues[2].is_empty()
+                && (self.ticks < 1. || background_due && self.tick_edges == 0)
             {
+                // Share catch-up time with background work. Never drain an
+                // entire backlog ahead of a newly due update.
+                background_due = false;
                 self.batch(2);
             } else if self.ticks >= 1. {
                 let edges = std::mem::take(&mut self.tick_edges);
@@ -372,6 +424,7 @@ impl Game {
             } else {
                 break;
             }
+            worked = true;
             if self.paused.is_some() || expired(deadline) {
                 break;
             }
@@ -399,9 +452,17 @@ impl Game {
     }
     fn batch(&mut self, lane: usize) {
         let s = self.store.data_mut();
+        let until = if lane == 2 && self.ticks >= 1. {
+            s.deadline.map(|d| {
+                let now = Instant::now();
+                now + d.saturating_duration_since(now) / 4
+            })
+        } else {
+            s.deadline
+        };
         while let Some([op, a, b, c, d, e]) = s.queues[lane].pop_front() {
             s.call(op, a, b, c, d, e);
-            if expired(s.deadline) {
+            if expired(until) {
                 break;
             }
         }

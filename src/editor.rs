@@ -11,7 +11,10 @@ use std::{path::PathBuf, sync::Arc};
 use web_time::Instant;
 
 mod code;
+mod music;
+mod player;
 use code::{Action, Source};
+use player::Player;
 mod sculpt;
 use sculpt::Brush;
 mod skin;
@@ -142,11 +145,12 @@ pub struct Studio {
     follow_speed: f32,
     audio: Option<crate::audio::Output>,
     muted: bool,
-    game: Option<Game>,
+    tracker: music::Tracker,
+    game: Option<Player>,
     pub keys: i32,
     pub edges: i32,
     clock: Instant,
-    elapsed: f32,
+
     pub status: String,
 }
 impl Studio {
@@ -244,11 +248,12 @@ impl Studio {
             follow_speed: 9.,
             audio: None,
             muted: false,
+            tracker: music::Tracker::new(),
             game: None,
             keys: 0,
             edges: 0,
             clock: Instant::now(),
-            elapsed: 0.,
+
             status: "Ready".into(),
         })
     }
@@ -342,12 +347,13 @@ impl Studio {
         Ok(format!("Exported {}", self.path.display()))
     }
     pub fn tick(&self) -> u32 {
-        self.game.as_ref().map_or(0, |g| g.world().tick)
+        self.game.as_ref().map_or(0, |g| g.image.tick)
     }
     pub fn playing(&self) -> bool {
         self.game.is_some()
     }
     pub fn stop(&mut self) {
+        self.tracker.stop();
         self.audio = None;
         if self.game.take().is_some() {
             self.status = "Returned to authored scene".into();
@@ -355,13 +361,14 @@ impl Studio {
     }
     fn start(&mut self) -> anyhow::Result<()> {
         let bytes = self.bytes()?;
-        let game = Game::new(&self.scene, &bytes)?;
+        self.tracker.stop();
+        let game = Player::new(Game::new(&self.scene, &bytes)?)?;
         if !self.muted {
             self.audio = game.audio();
         }
         self.game = Some(game);
         self.edges = 0;
-        self.elapsed = 0.;
+
         self.script_view = None;
         self.play_origin = self.scene.camera;
         self.play_view = View {
@@ -373,12 +380,18 @@ impl Studio {
         self.status = "Running   /   Esc to stop".into();
         Ok(())
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn send_input(&mut self) {
+        if let Some(player) = &mut self.game {
+            player.submit(self.keys, std::mem::take(&mut self.edges), 0.);
+        }
+    }
     fn advance(&mut self) -> anyhow::Result<()> {
         let Some(g) = &mut self.game else {
             return Ok(());
         };
-        if let Some([yaw, pitch, zoom]) = g.view().filter(|v| Some(*v) != self.script_view) {
-            self.script_view = g.view();
+        if let Some([yaw, pitch, zoom]) = g.image.view.filter(|v| Some(*v) != self.script_view) {
+            self.script_view = g.image.view;
             self.play_view.yaw = yaw;
             self.play_view.pitch = pitch;
             self.play_view.zoom = zoom;
@@ -386,12 +399,7 @@ impl Studio {
         let now = Instant::now();
         let ticks = (now - self.clock).as_secs_f64().min(0.15) * HZ as f64;
         self.clock = now;
-        self.elapsed = g.frame(
-            self.keys,
-            std::mem::take(&mut self.edges),
-            ticks,
-            Some(crate::script::FRAME_SLICE),
-        )?;
+        g.advance(self.keys, std::mem::take(&mut self.edges), ticks)?;
         Ok(())
     }
     fn history(&mut self, back: bool) {
@@ -402,6 +410,7 @@ impl Studio {
         };
         if let Some(s) = from.pop() {
             to.push(std::mem::replace(&mut self.scene, s));
+            self.tracker.stop();
             self.last = self.scene.clone();
             self.variants.clear();
             self.cache = self.scene.compile().unwrap();
@@ -440,6 +449,7 @@ impl Studio {
                     } else {
                         self.last.objects.clone_from(&self.scene.objects);
                         self.last.camera = self.scene.camera;
+                        self.last.score.clone_from(&self.scene.score);
                         self.last.meta.clone_from(&self.scene.meta);
                     }
                     self.status = "Edited".into();
@@ -478,7 +488,7 @@ impl Studio {
                     self.audio = if self.muted {
                         None
                     } else {
-                        self.game.as_ref().and_then(Game::audio)
+                        self.game.as_ref().and_then(Player::audio)
                     };
                 }
                 ui.menu_button("Camera", |ui| {
@@ -500,15 +510,33 @@ impl Studio {
                 });
                 return;
             }
-            if tab(ui, !self.design && !self.source.active, "World").clicked() {
+            if tab(
+                ui,
+                !self.design && !self.source.active && !self.tracker.active,
+                "World",
+            )
+            .clicked()
+            {
                 self.design = false;
+                self.tracker.active = false;
+                self.tracker.stop();
                 self.source.active = false;
             }
-            if tab(ui, self.design && !self.source.active, "Voxels").clicked() {
+            if tab(
+                ui,
+                self.design && !self.source.active && !self.tracker.active,
+                "Voxels",
+            )
+            .clicked()
+            {
                 self.design = true;
+                self.tracker.active = false;
+                self.tracker.stop();
                 self.source.active = false;
             }
             if self.source.available() && tab(ui, self.source.active, "Code").clicked() {
+                self.tracker.active = false;
+                self.tracker.stop();
                 self.source.active = true;
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Err(e) = self.refresh_source() {
@@ -516,6 +544,10 @@ impl Studio {
                 }
             }
             ui.separator();
+            if tab(ui, self.tracker.active, "Music").clicked() {
+                self.tracker.active = true;
+                self.source.active = false;
+            }
             ui.menu_button("Project", |ui| {
                 ui.set_width(230.);
                 section(ui, "CARTRIDGE");
@@ -1150,7 +1182,7 @@ impl Studio {
         let mut preview = None;
         let mut draw;
         if let Some(g) = &self.game {
-            let w = g.world();
+            let w = &g.image;
             let dt = ui.input(|i| i.unstable_dt.min(0.1));
             for i in 0..3 {
                 v.center[i] += (self.play_origin[i] as i64 - w.origin[i] as i64) as f32;
@@ -1169,12 +1201,11 @@ impl Studio {
             }
             view = *v;
             draw = self.gpu.begin(view);
-            for e in w.entities.values() {
-                let at = w.visible_position(e, self.elapsed);
+            for (cells, at, dynamic) in &w.models {
                 let pos = std::array::from_fn(|i| at[i].saturating_sub(w.origin[i]) as f32);
-                self.gpu.add(&mut draw, &e.cells, pos, false, w.dynamic(e));
+                self.gpu.add(&mut draw, cells, pos, false, *dynamic);
             }
-            draw.effects(w.effects.visible(self.elapsed).map(|mut v| {
+            draw.effects(w.effects.iter().copied().map(|mut v| {
                 v.at = std::array::from_fn(|i| v.at[i].saturating_sub(w.origin[i]));
                 v
             }));
@@ -1288,7 +1319,7 @@ impl Studio {
             }
         }
         if let Some(game) = &self.game {
-            draw.hud(game.hud());
+            draw.hud(&game.image.hud);
         }
         ui.painter()
             .add(egui_wgpu::Callback::new_paint_callback(rect, draw));
@@ -1327,6 +1358,7 @@ impl Studio {
         self.poll_build(ctx);
         if !self.playing()
             && !self.source.active
+            && !self.tracker.active
             && !ctx.wants_keyboard_input()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab))
         {
@@ -1356,6 +1388,8 @@ impl Studio {
             });
         let hint = if self.playing() {
             "Right drag  Orbit     Wheel  Zoom     Esc  Stop"
+        } else if self.tracker.active {
+            "Space  Listen     Z S X D C V G B H N J M  Notes     − / =  Octave     Cell  Pitch · Instrument · Level · Ticks"
         } else if self.source.active {
             "F8  Build and play     Ctrl+S  Save     Click an API example to copy"
         } else if self.design {
@@ -1393,7 +1427,7 @@ impl Studio {
                 .show(ctx, |ui| {
                     ScrollArea::vertical().show(ui, |ui| self.guide(ui));
                 });
-        } else if !self.playing() {
+        } else if !self.playing() && !self.tracker.active {
             SidePanel::left("library")
                 .default_width(216.)
                 .min_width(186.)
@@ -1412,7 +1446,12 @@ impl Studio {
         CentralPanel::default()
             .frame(egui::Frame::new().fill(BASE).inner_margin(10))
             .show(ctx, |ui| {
-                if self.source.active && !self.playing() {
+                if self.tracker.active && !self.playing() {
+                    self.tracker.ui(ui, &mut self.scene.score);
+                    if self.scene.score != self.last.score {
+                        self.tracker.publish(&self.scene.score);
+                    }
+                } else if self.source.active && !self.playing() {
                     self.code_panel(ui);
                 } else if self.design && !self.playing() {
                     let n = self.scene.assets[self.asset].size;

@@ -119,6 +119,7 @@ impl Scene {
             }
         }
         Self {
+            score: crate::tracker::Score::snake(),
             assets,
             objects,
             camera: [0, 1, 0],

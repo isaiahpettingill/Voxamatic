@@ -1,5 +1,5 @@
 //! Four independent handheld-style APUs. Note triggers are mailboxes.
-//! No VM access, allocation or locks on the audio thread.
+//! The audio callback never waits on the VM or the editor.
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::{
     atomic::{AtomicU64, AtomicU8, Ordering},
@@ -41,7 +41,7 @@ impl Drop for Output {
 }
 
 #[derive(Default, Clone)]
-pub(crate) struct Synth(Arc<[Chip; 4]>);
+pub(crate) struct Synth(Arc<[Chip; 4]>, pub Arc<crate::tracker::Deck>);
 struct Chip {
     trigger: [AtomicU64; 4],
     settings: [AtomicU64; 4],
@@ -55,6 +55,19 @@ impl Default for Chip {
             ram: std::array::from_fn(|i| AtomicU8::new(i.min(31 - i) as u8)),
         }
     }
+}
+fn trigger_bits(hz: i32, ticks: i32, mode: i32, level: i32) -> u64 {
+    1 << 63
+        | hz.clamp(0, 20000) as u64
+        | ((ticks.clamp(0, 65535) as u64) << 16)
+        | ((mode.clamp(0, 3) as u64) << 32)
+        | ((level.clamp(0, 15) as u64) << 40)
+}
+fn settings_bits(pan: i32, envelope: i32, sweep: i32, period: i32) -> u64 {
+    pan.signum() as u8 as u64
+        | ((envelope.clamp(-7, 7) as u8 as u64) << 8)
+        | ((sweep.clamp(-7, 7) as u8 as u64) << 16)
+        | ((period.clamp(0, 7) as u64) << 24)
 }
 impl Synth {
     fn voice(&self, index: i32) -> Option<(&Chip, usize)> {
@@ -75,10 +88,7 @@ impl Synth {
         let Some((chip, n)) = self.voice(index) else {
             return 0;
         };
-        let settings = pan.signum() as u8 as u64
-            | ((envelope.clamp(-7, 7) as u8 as u64) << 8)
-            | ((sweep.clamp(-7, 7) as u8 as u64) << 16)
-            | ((period.clamp(0, 7) as u64) << 24);
+        let settings = settings_bits(pan, envelope, sweep, period);
         chip.settings[n].store(settings, Ordering::Release);
         1
     }
@@ -86,11 +96,7 @@ impl Synth {
         let Some((chip, n)) = self.voice(index) else {
             return 0;
         };
-        let bits = 1 << 63
-            | hz.clamp(0, 20000) as u64
-            | ((ticks.clamp(0, 65535) as u64) << 16)
-            | ((mode.clamp(0, 3) as u64) << 32)
-            | ((level.clamp(0, 15) as u64) << 40);
+        let bits = trigger_bits(hz, ticks, mode, level);
         chip.trigger[n].store(bits, Ordering::Release);
         1
     }
@@ -158,6 +164,7 @@ impl Synth {
                     };
                     mixer.sync(&synth, rate);
                     for frame in samples.chunks_exact_mut(channels) {
+                        mixer.sequence(&synth, rate);
                         let [l, r] = mixer.next();
                         frame.fill(T::from_sample((l + r) * 0.5));
                         if channels >= 2 {
@@ -176,19 +183,61 @@ impl Synth {
 }
 #[derive(Default)]
 struct Mixer {
+    clock: crate::tracker::Clock,
     voices: [[Voice; 4]; 4],
     ram: [[u8; 32]; 4],
 }
 impl Mixer {
     fn sync(&mut self, synth: &Synth, rate: u32) {
         for (i, chip) in synth.0.iter().enumerate() {
-            self.ram[i] = std::array::from_fn(|k| chip.ram[k].load(Ordering::Acquire));
-            for (n, voice) in self.voices[i].iter_mut().enumerate() {
-                let bits = chip.trigger[n].swap(0, Ordering::AcqRel);
-                if bits != 0 {
-                    *voice = Voice::new(bits, chip.settings[n].load(Ordering::Acquire), rate, n);
-                }
+            if self.clock.owned & (1 << (i * 4 + 2)) == 0 {
+                self.ram[i] = std::array::from_fn(|k| chip.ram[k].load(Ordering::Acquire));
             }
+        }
+        let stop = self.clock.sync(&synth.1, rate);
+        let mute = synth.1.mute.load(Ordering::Acquire);
+        for ch in 0..16 {
+            let mask = 1 << ch;
+            if (stop | mute) & mask != 0 {
+                self.voices[ch / 4][ch % 4].remaining = 0;
+            }
+            if self.consume(synth, ch, rate) {
+                self.clock.owned &= !mask;
+            }
+        }
+    }
+    fn consume(&mut self, synth: &Synth, ch: usize, rate: u32) -> bool {
+        let (i, n) = (ch / 4, ch % 4);
+        let chip = &synth.0[i];
+        let bits = chip.trigger[n].swap(0, Ordering::AcqRel);
+        if bits == 0 {
+            return false;
+        }
+        if n == 2 {
+            self.ram[i] = std::array::from_fn(|k| chip.ram[k].load(Ordering::Acquire));
+        }
+        self.voices[i][n] = Voice::new(bits, chip.settings[n].load(Ordering::Acquire), rate, n);
+        true
+    }
+    fn sequence(&mut self, synth: &Synth, rate: u32) {
+        let Some(&row) = self.clock.advance(&synth.1, rate) else {
+            return;
+        };
+        let mute = synth.1.mute.load(Ordering::Acquire);
+        for (ch, note) in row.into_iter().enumerate() {
+            let Some(note) = note else { continue };
+            if mute & (1 << ch) != 0 {
+                continue;
+            }
+            let patch = &self.clock.score.as_ref().unwrap().patches[note.patch];
+            // Tracker events must never consume or overwrite a pending SFX command.
+            if ch % 4 == 2 {
+                self.ram[ch / 4] = patch.wave;
+            }
+            let bits = trigger_bits(note.hz(), note.ticks as i32, patch.mode, note.level as i32);
+            let settings = settings_bits(patch.pan, patch.envelope, patch.sweep, patch.period);
+            self.voices[ch / 4][ch % 4] = Voice::new(bits, settings, rate, ch % 4);
+            self.clock.owned |= 1 << ch;
         }
     }
     fn next(&mut self) -> [f32; 2] {

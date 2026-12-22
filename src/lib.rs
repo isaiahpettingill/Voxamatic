@@ -11,6 +11,7 @@ pub mod physics;
 pub mod project;
 pub mod script;
 mod snake;
+pub mod tracker;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod update;
 #[cfg(target_arch = "wasm32")]

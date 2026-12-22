@@ -9,6 +9,7 @@ fn block(n: i32, join: Join) -> Scene {
         }
     }
     Scene {
+        score: Default::default(),
         assets: vec![a],
         objects: vec![Placement {
             transform: Default::default(),
@@ -565,4 +566,53 @@ fn trajectory_falls_and_expires() {
     assert_eq!(w.effects.visible(1.).next().unwrap().at, [14, 3, 4]);
     w.step();
     assert!(w.effects.visible(1.).next().is_none());
+}
+
+#[test]
+fn tracker_cartridge_and_old_scene_compatibility() {
+    let mut s = Scene::snake();
+    s.score.patches[0].wave[1] = 13;
+    s.score.songs[0].order.push(0);
+    let cover = voxamatic::cartridge::preview(&s).unwrap();
+    let cart = voxamatic::cartridge::Cartridge::pack(
+        &s,
+        include_bytes!("../examples/starter.wasm"),
+        &cover,
+    )
+    .unwrap();
+    assert_eq!(
+        voxamatic::cartridge::Cartridge::read(&cart)
+            .unwrap()
+            .scene
+            .score,
+        s.score
+    );
+    let mut old = serde_json::to_value(&s).unwrap();
+    old.as_object_mut().unwrap().remove("score");
+    serde_json::from_value::<Scene>(old)
+        .unwrap()
+        .compile()
+        .unwrap();
+    s.score.songs[0].order.push(123);
+    assert!(s.compile().is_err());
+}
+
+#[test]
+fn due_updates_do_not_wait_for_background_queue() {
+    let mut g = scheduled(
+        r#"
+    (func (export "update")
+        (drop (call $call (i32.const 777)(i32.const 42)))
+        (drop (call $call (i32.const 9)(i32.const 7))))"#,
+    );
+    let slice = Some(std::time::Duration::ZERO);
+    g.frame(0, 0, 1., slice).unwrap();
+    for _ in 0..3 {
+        g.frame(0, 0, 0., slice).unwrap();
+    }
+    assert_eq!(g.world().tick, 1);
+    g.frame(0, 0, 1., slice).unwrap();
+    assert_eq!(g.world().camera[0], 7.);
+    g.frame(0, 0, 0., None).unwrap();
+    assert_eq!(g.world().camera[0], 42.);
 }

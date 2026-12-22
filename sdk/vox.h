@@ -61,4 +61,6 @@ static inline void debris_lifetime(int ticks){vox(32,ticks,0,0,0,0);}
 static inline int voice(int chip,int lane){return chip>=0 && chip<4 && lane>=0 && lane<4 ? chip*4+lane : -1;}
 static inline int wave_sample(int chip,int index,int value){return vox(33,chip,index,value,0,0);}
 static inline int sound(int channel,int pan,int envelope,int sweep,int period){return vox(34,channel,pan,envelope,sweep,period);}
+static inline int music(int track,int loop){return vox(35,track,loop,0,0,0);}
+static inline int sfx(int instrument,int note,int channel,int ticks,int level){return vox(36,instrument,note,channel,ticks,level);}
 #endif

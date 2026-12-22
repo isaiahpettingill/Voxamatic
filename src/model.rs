@@ -178,6 +178,8 @@ pub struct Placement {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Scene {
     #[serde(default)]
+    pub score: crate::tracker::Score,
+    #[serde(default)]
     pub meta: crate::cartridge::Metadata,
     pub assets: Vec<Asset>,
     pub objects: Vec<Placement>,
@@ -188,6 +190,7 @@ pub fn inside(p: Point, n: i32) -> bool {
 }
 impl Scene {
     pub fn compile(&self) -> Result<Vec<Arc<Cells>>> {
+        self.score.validate()?;
         ensure!(!self.assets.is_empty(), "Add an asset");
         let mut budget = 4_000_000usize;
         let mut compiled: Vec<Arc<Cells>> = vec![];
@@ -337,6 +340,7 @@ impl Scene {
             });
         }
         Self {
+            score: Default::default(),
             assets: vec![bot, crate_box, deck, tower],
             objects,
             camera: [0, 6, 0],

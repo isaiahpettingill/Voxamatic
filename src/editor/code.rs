@@ -83,6 +83,8 @@ impl Studio {
     pub(crate) fn import_source(&mut self, text: String) {
         self.stop();
         self.source = Source::new("main.ts".into(), text, false);
+        self.tracker.stop();
+        self.tracker.active = false;
         self.source.active = true;
         self.status = "Loaded main.ts".into();
     }
@@ -203,6 +205,8 @@ impl Studio {
             .take(90)
             .collect();
         if self.source.available() {
+            self.tracker.stop();
+            self.tracker.active = false;
             self.source.active = true;
             self.source.error = error;
         }
@@ -341,6 +345,8 @@ impl Studio {
                 (
                     "SOUND • 4 CHIPS",
                     &[
+                        ("music(0)", "Loop tracker song 0"),
+                        ("sfx(0, 60)", "Play instrument 0 at C4"),
                         ("tone(440, 12)", "Play A for 12 ticks"),
                         ("voice(2, 3)", "Noise on chip 2"),
                         ("sound(0, 0, -2, 3, 4)", "Fade and sweep pulse 0"),
