@@ -3,18 +3,36 @@ use crate::model::{Point, Transform};
 use anyhow::{ensure, Result};
 use rapier3d::prelude::*;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     sync::Arc,
 };
 
 pub const HZ: u32 = 60;
-pub const MAX_BODIES: usize = 4096;
+// The solver works in camera-relative chunks. Dormant bodies retain their
+// integer coordinates and velocity, including across a camera teleport.
+fn relative(at: Point, origin: Point) -> [f32; 3] {
+    std::array::from_fn(|i| (at[i] as i64 - origin[i] as i64) as f32)
+}
+fn active(p: [f32; 3]) -> bool {
+    p.iter().all(|v| v.abs() <= 4096.)
+}
+type Pieces = Box<dyn ExactSizeIterator<Item = Cells> + Send + Sync>;
+struct Fracture {
+    pieces: Pieces,
+    asset: usize,
+    transform: Transform,
+    pos: Point,
+    speed: [f32; 3],
+    local: Point,
+}
+
 pub struct Entity {
     pub cells: Arc<Cells>,
     pub join: Join,
     pub asset: usize,
     pub transform: Transform,
     damaged: bool,
+    animation: Option<(usize, u32)>,
     pub at: Point,
     pub(crate) previous: Point,
     // Accumulate motion smaller than one voxel without moving the collider off-grid.
@@ -35,9 +53,14 @@ pub struct World {
     pub entities: BTreeMap<i32, Entity>,
     next: i32,
     sizes: Vec<i32>,
+    clips: Vec<Vec<(usize, u32)>>,
     variants: HashMap<(usize, Transform), (Arc<Cells>, SharedShape)>,
     templates: Vec<(Arc<Cells>, Option<SharedShape>, Join)>,
-    pub camera: [f32; 3],
+    pub camera: [f64; 3],
+    pub origin: Point,
+    fractures: VecDeque<Fracture>,
+    debris: VecDeque<(u32, i32)>,
+    pub debris_lifetime: u32,
     pub tick: u32,
     pub effects: crate::effects::Effects,
 }
@@ -79,17 +102,16 @@ fn mesh(cells: &Cells) -> Option<SharedShape> {
 }
 impl World {
     pub fn new(scene: &Scene) -> Result<Self> {
-        ensure!(
-            scene.objects.len() <= MAX_BODIES,
-            "Too many objects for simulation"
-        );
         let mut w = Self {
-            camera: scene.camera.map(|v| v as f32),
+            camera: scene.camera.map(f64::from),
+            origin: scene.camera,
+            debris_lifetime: HZ * 10,
             ..Default::default()
         };
         for (a, c) in scene.assets.iter().zip(scene.compile()?) {
             let shape = mesh(&c);
             w.sizes.push(a.size);
+            w.clips.push(a.frames.clone());
             w.templates.push((c, shape, a.join));
         }
         for o in &scene.objects {
@@ -112,6 +134,7 @@ impl World {
                 asset,
                 transform: Transform::default(),
                 damaged: false,
+                animation: None,
                 join: join.unwrap_or(default),
                 at: [0; 3],
                 previous: [0; 3],
@@ -124,7 +147,7 @@ impl World {
         )
     }
     fn insert(&mut self, mut e: Entity, shape: SharedShape, at: Point, dynamic: bool) -> i32 {
-        if self.entities.len() >= MAX_BODIES || self.next == i32::MAX {
+        if self.next == i32::MAX {
             return 0;
         }
         e.at = at;
@@ -136,7 +159,8 @@ impl World {
             RigidBodyBuilder::fixed()
         };
         e.handle = self.bodies.insert(
-            body.translation(at.map(|x| x as f32).into())
+            body.translation(relative(at, self.origin).into())
+                .enabled(active(relative(at, self.origin)))
                 .lock_rotations()
                 .ccd_enabled(dynamic)
                 .user_data(self.next as u128),
@@ -203,7 +227,9 @@ impl World {
         e.previous = at;
         e.at = at;
         e.carry = [0.; 3];
-        self.bodies[e.handle].set_translation(at.map(|v| v as f32).into(), true);
+        let p = relative(at, self.origin);
+        self.bodies[e.handle].set_enabled(active(p));
+        self.bodies[e.handle].set_translation(p.into(), true);
         true
     }
     fn variant(&mut self, asset: usize, t: Transform) -> Option<(Arc<Cells>, SharedShape)> {
@@ -265,10 +291,53 @@ impl World {
         e.cells = cells;
         e.asset = asset;
         e.damaged = false;
+        e.animation = None;
         e.join = self.templates[asset].2;
         self.colliders[self.bodies[e.handle].colliders()[0]].set_shape(shape);
         self.bodies[e.handle].wake_up(true);
         true
+    }
+    pub fn animate(&mut self, id: i32, clip: i32) -> bool {
+        let Some(e) = self.entities.get_mut(&id) else {
+            return false;
+        };
+        if clip == -1 {
+            e.animation = None;
+            return true;
+        }
+        let Some(frames) = self.clips.get(clip as usize) else {
+            return false;
+        };
+        if frames.is_empty()
+            || e.damaged
+            || frames
+                .iter()
+                .any(|&(asset, _)| self.templates[asset].1.is_none())
+        {
+            return false;
+        }
+        e.animation = Some((clip as usize, self.tick));
+        true
+    }
+    fn advance_animation(&mut self) {
+        let changes: Vec<_> = self
+            .entities
+            .iter()
+            .filter_map(|(&id, e)| {
+                let (clip, start) = e.animation?;
+                let asset = crate::model::frame_at(
+                    &self.clips[clip],
+                    self.tick.wrapping_sub(start) as u64,
+                )?;
+                (asset != e.asset).then_some((id, asset, e.animation, e.join))
+            })
+            .collect();
+        for (id, asset, animation, join) in changes {
+            self.set_asset(id, asset);
+            let e = self.entities.get_mut(&id).unwrap();
+            e.animation = animation;
+            e.join = join;
+        }
     }
     pub fn remove(&mut self, id: i32) -> bool {
         let Some(e) = self.entities.remove(&id) else {
@@ -297,29 +366,40 @@ impl World {
         let transform = e.transform;
         let inverse = transform.inverse();
         let group = |p| e.join.group(inverse.apply(p, self.sizes[e.asset]));
-        let mut keys = HashSet::new();
-        for &p in e.cells.keys() {
-            if (0..3).map(|i| (p[i] - local[i]).pow(2)).sum::<i32>() <= r2 {
-                keys.insert(group(p));
-            }
-            if keys.len() > 512 {
-                return 0;
-            }
-        }
-        if keys.is_empty() {
-            return 0;
-        }
-        let mut pieces = BTreeMap::new();
+        let hit = |p: Point| (0..3).map(|i| (p[i] - local[i]).pow(2)).sum::<i32>() <= r2;
         let mut rest = Cells::new();
-        for (&p, &c) in e.cells.iter() {
-            let k = group(p);
-            if keys.contains(&k) {
-                pieces.entry(k).or_insert_with(Cells::new).insert(p, c);
-            } else {
-                rest.insert(p, c);
+        let pieces: Pieces = if e.join == Join::Voxel {
+            // Defer one-cell tree allocations until the corresponding body
+            // is ready. A large burst only needs a compact list of cells.
+            let mut detached = Vec::new();
+            for (&p, &c) in e.cells.iter() {
+                if hit(p) {
+                    detached.push((p, c))
+                } else {
+                    rest.insert(p, c);
+                }
             }
-        }
-        if pieces.len() + self.entities.len() - usize::from(rest.is_empty()) > MAX_BODIES {
+            Box::new(detached.into_iter().map(|cell| Cells::from([cell])))
+        } else {
+            let keys: HashSet<_> = e
+                .cells
+                .keys()
+                .copied()
+                .filter(|&p| hit(p))
+                .map(group)
+                .collect();
+            let mut groups = BTreeMap::new();
+            for (&p, &c) in e.cells.iter() {
+                let key = group(p);
+                if keys.contains(&key) {
+                    groups.entry(key).or_insert_with(Cells::new).insert(p, c);
+                } else {
+                    rest.insert(p, c);
+                }
+            }
+            Box::new(groups.into_values())
+        };
+        if pieces.len() == 0 {
             return 0;
         }
         let pos = e.at;
@@ -329,13 +409,48 @@ impl World {
             let e = self.entities.get_mut(&id).unwrap();
             e.cells = Arc::new(rest);
             e.damaged = true;
+            e.animation = None;
             self.colliders[self.bodies[e.handle].colliders()[0]].set_shape(shape);
             self.bodies[e.handle].wake_up(true);
         } else {
             self.remove(id);
         }
         let count = pieces.len();
-        for (_, cells) in pieces {
+        self.fractures.push_back(Fracture {
+            pieces,
+            asset,
+            transform,
+            pos,
+            speed,
+            local,
+        });
+        // Small breaks stay synchronous. Larger bursts yield between batches.
+        if count <= 16 && self.fractures.len() == 1 {
+            self.release(count, None);
+        }
+        count
+    }
+    pub fn pending_fragments(&self) -> usize {
+        self.fractures.iter().map(|f| f.pieces.len()).sum()
+    }
+    fn release(&mut self, batch: usize, deadline: Option<web_time::Instant>) {
+        for _ in 0..batch {
+            let Some(mut job) = self.fractures.pop_front() else {
+                break;
+            };
+            let Fracture {
+                asset,
+                transform,
+                pos,
+                speed,
+                local,
+                ..
+            } = job;
+            let cells = job.pieces.next().unwrap();
+            if job.pieces.len() > 0 {
+                self.fractures.push_back(job);
+            }
+
             let p = *cells.keys().next().unwrap();
             let shape = mesh(&cells).unwrap();
             let n = self.insert(
@@ -343,6 +458,7 @@ impl World {
                     asset,
                     transform,
                     damaged: true,
+                    animation: None,
                     cells: Arc::new(cells),
                     join: Join::Solid,
                     at: [0; 3],
@@ -363,8 +479,13 @@ impl World {
                     }
             });
             self.motion(n, v, false);
+            if n != 0 {
+                self.debris.push_back((self.tick, n));
+            }
+            if deadline.is_some_and(|d| web_time::Instant::now() >= d) {
+                break;
+            }
         }
-        count
     }
     pub fn visible_position(&self, e: &Entity, alpha: f32) -> Point {
         crate::effects::sample(e.previous, e.at, alpha)
@@ -373,7 +494,32 @@ impl World {
         self.bodies[e.handle].is_dynamic()
     }
     pub fn step(&mut self) {
+        self.step_until(None);
+    }
+    pub(crate) fn step_until(&mut self, deadline: Option<web_time::Instant>) {
+        while let Some(&(born, id)) = self.debris.front() {
+            if self.debris_lifetime == 0 || self.tick.wrapping_sub(born) < self.debris_lifetime {
+                break;
+            }
+            self.debris.pop_front();
+            self.remove(id);
+        }
+        self.advance_animation();
+        let focus = self.camera.map(|v| v.round() as i32);
+        let rebase = relative(focus, self.origin).iter().any(|x| x.abs() >= 128.);
+        if rebase {
+            self.origin = focus;
+        }
         for e in self.entities.values_mut() {
+            let body = &mut self.bodies[e.handle];
+            if rebase || body.is_dynamic() && body.is_enabled() {
+                let p = relative(e.at, self.origin);
+                body.set_enabled(active(p));
+                if rebase && active(p) {
+                    body.set_translation(p.into(), true);
+                }
+            }
+
             e.previous = e.at;
         }
         let params = IntegrationParameters {
@@ -401,18 +547,22 @@ impl World {
         // lattice positions and start the next solve at those same positions.
         for e in self.entities.values_mut() {
             let body = &mut self.bodies[e.handle];
-            if !body.is_dynamic() || body.is_sleeping() {
+            if !body.is_enabled() || !body.is_dynamic() || body.is_sleeping() {
                 continue;
             }
             for axis in 0..3 {
-                let travel = body.translation()[axis] - e.at[axis] as f32 + e.carry[axis];
+                let travel =
+                    body.translation()[axis] - relative(e.at, self.origin)[axis] + e.carry[axis];
                 let whole = (travel + 0.5).floor();
                 e.at[axis] = e.at[axis].saturating_add(whole as i32);
                 e.carry[axis] = travel - whole;
             }
-            body.set_translation(e.at.map(|x| x as f32).into(), false);
+            body.set_translation(relative(e.at, self.origin).into(), false);
         }
         self.effects.step(&self.entities, &self.sizes);
+        // Input, motion and projectile hits take priority. Always make progress
+        // even under load, but yield between individual collider creations.
+        self.release(32, deadline);
         self.tick = self.tick.wrapping_add(1)
     }
 }

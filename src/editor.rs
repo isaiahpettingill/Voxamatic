@@ -135,9 +135,13 @@ pub struct Studio {
     world_view: View,
     model_view: View,
     gpu: crate::gpu::Cache,
+    preview_clip: Option<usize>,
+    play_origin: Point,
     play_view: View,
     script_view: Option<[f32; 3]>,
     follow_speed: f32,
+    audio: Option<cpal::Stream>,
+    muted: bool,
     game: Option<Game>,
     pub keys: i32,
     pub edges: i32,
@@ -233,9 +237,13 @@ impl Studio {
             snap: 8,
             plane: 0,
             gpu: Default::default(),
+            preview_clip: None,
+            play_origin: [0; 3],
             play_view: View::default(),
             script_view: None,
             follow_speed: 9.,
+            audio: None,
+            muted: false,
             game: None,
             keys: 0,
             edges: 0,
@@ -340,18 +348,24 @@ impl Studio {
         self.game.is_some()
     }
     pub fn stop(&mut self) {
+        self.audio = None;
         if self.game.take().is_some() {
             self.status = "Returned to authored scene".into();
         }
     }
     fn start(&mut self) -> anyhow::Result<()> {
         let bytes = self.bytes()?;
-        self.game = Some(Game::new(&self.scene, &bytes)?);
+        let game = Game::new(&self.scene, &bytes)?;
+        if !self.muted {
+            self.audio = game.audio();
+        }
+        self.game = Some(game);
         self.edges = 0;
         self.elapsed = 0.;
         self.script_view = None;
+        self.play_origin = self.scene.camera;
         self.play_view = View {
-            center: self.scene.camera.map(|v| v as f32),
+            center: [0.; 3],
             zoom: 4.6,
             ..Default::default()
         };
@@ -452,6 +466,21 @@ impl Studio {
                 ui.strong(&self.scene.meta.title);
                 ui.label(&self.scene.meta.author);
                 ui.label(&self.scene.meta.license);
+                if ui
+                    .button(if self.audio.is_some() {
+                        "Mute"
+                    } else {
+                        "Sound on"
+                    })
+                    .clicked()
+                {
+                    self.muted = self.audio.is_some();
+                    self.audio = if self.muted {
+                        None
+                    } else {
+                        self.game.as_ref().and_then(Game::audio)
+                    };
+                }
                 ui.menu_button("Camera", |ui| {
                     ui.add(Slider::new(&mut self.follow_speed, 2.0..=22.).text("Follow speed"));
                     ui.add(Slider::new(&mut self.play_view.zoom, 1.0..=12.).text("Zoom"));
@@ -718,6 +747,61 @@ impl Studio {
             ui.text_edit_singleline(&mut a.name);
             section(ui, "DEFAULT JOIN");
             material(ui, &mut a.join);
+            section(ui, "ANIMATION • TICKS AT 60 HZ");
+            let size = a.size;
+            let choices: Vec<_> = self
+                .scene
+                .assets
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.size == size)
+                .map(|(i, a)| (i, a.name.clone()))
+                .collect();
+            let frames = &mut self.scene.assets[self.asset].frames;
+            let mut action = None;
+            for (i, (id, ticks)) in frames.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ComboBox::from_id_salt(("frame", i))
+                        .width(82.)
+                        .selected_text(&choices.iter().find(|c| c.0 == *id).unwrap().1)
+                        .show_ui(ui, |ui| {
+                            for (index, name) in &choices {
+                                ui.selectable_value(id, *index, name);
+                            }
+                        });
+                    ui.add(DragValue::new(ticks).range(1..=u32::MAX));
+                    if i > 0 && ui.small_button("↑").clicked() {
+                        action = Some((i, true));
+                    }
+                    if ui.small_button("×").clicked() {
+                        action = Some((i, false));
+                    }
+                });
+            }
+            if let Some((i, up)) = action {
+                if up {
+                    frames.swap(i - 1, i)
+                } else {
+                    frames.remove(i);
+                }
+            }
+            ui.horizontal(|ui| {
+                if ui.button("+ Frame").clicked() {
+                    frames.push((self.asset, 6));
+                }
+                if !frames.is_empty() {
+                    let playing = self.preview_clip == Some(self.asset);
+                    if ui
+                        .button(if playing { "Stop" } else { "Preview" })
+                        .clicked()
+                    {
+                        self.preview_clip = (!playing).then_some(self.asset);
+                    }
+                }
+            });
+            if frames.is_empty() {
+                self.preview_clip = None
+            }
             section(ui, "LINKED PARTS");
             let n = self.scene.assets[self.asset].size;
             let options: Vec<_> = self.scene.assets[..self.asset]
@@ -1069,7 +1153,9 @@ impl Studio {
             let w = g.world();
             let dt = ui.input(|i| i.unstable_dt.min(0.1));
             for i in 0..3 {
-                let delta = w.camera[i] - v.center[i];
+                v.center[i] += (self.play_origin[i] as i64 - w.origin[i] as i64) as f32;
+                self.play_origin[i] = w.origin[i];
+                let delta = (w.camera[i] - w.origin[i] as f64) as f32 - v.center[i];
                 let speed = if i == 1 {
                     self.follow_speed * 0.62
                 } else {
@@ -1084,16 +1170,29 @@ impl Studio {
             view = *v;
             draw = self.gpu.begin(view);
             for e in w.entities.values() {
-                let pos = w.visible_position(e, self.elapsed).map(|x| x as f32);
+                let at = w.visible_position(e, self.elapsed);
+                let pos = std::array::from_fn(|i| at[i].saturating_sub(w.origin[i]) as f32);
                 self.gpu.add(&mut draw, &e.cells, pos, false, w.dynamic(e));
             }
-            draw.effects(w.effects.visible(self.elapsed));
+            draw.effects(w.effects.visible(self.elapsed).map(|mut v| {
+                v.at = std::array::from_fn(|i| v.at[i].saturating_sub(w.origin[i]));
+                v
+            }));
         } else {
             draw = self.gpu.begin(view);
             draw.fit(scale, rect.size());
             if model {
+                let mut index = self.asset;
+                if self.preview_clip == Some(self.asset) {
+                    ui.ctx().request_repaint();
+                    index = frame_at(
+                        &self.scene.assets[self.asset].frames,
+                        ui.input(|i| (i.time * 60.) as u64),
+                    )
+                    .unwrap_or(index);
+                }
                 self.gpu
-                    .add(&mut draw, &self.cache[self.asset], [0.; 3], false, false);
+                    .add(&mut draw, &self.cache[index], [0.; 3], false, false);
             } else {
                 if self.grid {
                     canvas.grid(self.plane, self.snap);
@@ -1202,7 +1301,9 @@ impl Studio {
             if self.show_slice {
                 canvas.slice(n, self.axis, self.layer);
             }
-            self.sculpt(&canvas, &response, ui);
+            if self.preview_clip != Some(self.asset) {
+                self.sculpt(&canvas, &response, ui);
+            }
         } else if !self.stamp {
             canvas.transform(self, &response, ui);
         } else if let Some((at, valid)) = preview {

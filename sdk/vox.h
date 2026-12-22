@@ -54,4 +54,11 @@ static inline int vx_queue(enum vx_priority priority, enum vx_write op,
                            int a,int b,int c,int d,int e) {
     return vox((priority<<8)|op,a,b,c,d,e);
 }
+static inline int trajectory(int shot,int gravity,int life){return vox(29,shot,gravity,life,0,0);}
+static inline int play_clip(int id,int clip){return vox(30,id,clip,0,0,0);}
+static inline int tone(int hz,int ticks,int channel,int mode,int level){return vox(31,channel,hz,ticks,mode,level);}
+static inline void debris_lifetime(int ticks){vox(32,ticks,0,0,0,0);}
+static inline int voice(int chip,int lane){return chip>=0 && chip<4 && lane>=0 && lane<4 ? chip*4+lane : -1;}
+static inline int wave_sample(int chip,int index,int value){return vox(33,chip,index,value,0,0);}
+static inline int sound(int channel,int pan,int envelope,int sweep,int period){return vox(34,channel,pan,envelope,sweep,period);}
 #endif

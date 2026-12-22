@@ -110,9 +110,9 @@ Format 1 uses four root files. The manifest stores the metadata, numeric format 
 2. Click a layer thumbnail or use the slider. Paint on any X, Y or Z slice with the left mouse button. Erase with the right button. Orbit the 3D preview to check the result.
 3. Link earlier assets at integer offsets. Parts must fit inside the parent. Local paint covers the linked geometry. Erase it to reveal the source. Changes to a source propagate to every placement.
 4. Open **World** and click an asset. Set **Y** and **Snap**, then click to place the preview. Hold Shift while stamping to use the height of the visible surface. Drag with the middle button to pan or the right button to orbit. Scroll to zoom. In **Select**, click an object and drag its X, Y or Z handle. Hold Shift for one-voxel steps. Click an instance in the grouped scene list to focus it. **Project** contains cartridge metadata and **Clear placements**. Undo restores the previous scene.
-5. Each placement can be fixed or dynamic. Solid holds the model together. Chunk detaches 4³ regions, Slice detaches horizontal layers and Voxel detaches individual cells. A script calls strike to apply damage. Detached groups become solid bodies. A strike over 512 pieces or the 4096-body simulation limit fails without changing the object.
+5. Each placement can be fixed or dynamic. Solid holds the model together. Chunk detaches 4³ regions, Slice detaches horizontal layers and Voxel detaches individual cells. A script calls strike to apply damage. Detached groups become solid bodies. A strike returns the number of groups detached. Small breaks can finish immediately. Larger breaks share a queue. After motion and projectile hits, each tick releases a batch of up to 32 bodies in rotation across strikes. It yields earlier if the frame deadline expires. Only released fragments have collision shapes and visible geometry. Debris expires after 600 ticks by default. Set `debrisLifetime(0)` to keep all debris, or supply a lifetime in ticks. This setting affects existing debris too. Ordinary objects never expire.
 
-Use `view(45, 35, 370)` to set yaw and pitch in degrees and zoom in percent. The world has no wall at the display edge. Rapier uses floating-point coordinates, so precision decreases far from the origin. Y is up. Dynamic bodies translate with locked rotation and continuous collision detection. The display clips to 192 × 112 × 192 voxels centered on the camera. Wgpu draws merged boxes with depth testing, directional light, edge highlights, distance haze and contact shadows for up to eight dynamic bodies. Browsers can use WebGPU or WebGL2. The 640 × 416 coordinate system sets the projection and HUD layout. The GPU rasterizes at the viewport resolution.
+Use `view(45, 35, 370)` to set yaw and pitch in degrees and zoom in percent. The world has no wall at the display edge. During play the engine moves the physics origin when the camera moves 128 voxels from it on any axis. Bodies more than 4096 voxels from that origin on any axis pause until the camera returns. The scene stays in memory. World editing still uses floating-point view coordinates. Y is up. Dynamic bodies translate with locked rotation and continuous collision detection. The display clips to 192 × 112 × 192 voxels centered on the camera. Wgpu draws merged boxes with depth testing, directional light, edge highlights, distance haze and a contact shadow grid for visible dynamic bodies. Each 2×2 column stores its lowest caster. Browsers can use WebGPU or WebGL2. The 640 × 416 coordinate system sets the projection and HUD layout. The GPU rasterizes at the viewport resolution.
 
 ### Grid movement and effects
 
@@ -128,7 +128,7 @@ text("SCORE", 12, 12, 0xffffff);
 
 `worldText` places 5×7 letters on the XY plane at the supplied lower-left corner. `text` draws the same voxel font in a camera-facing layer. Studio controls use desktop UI text.
 
-To try projectiles, start with a fresh Snake scene, open [target.ts](examples/target.ts) in Code and press **F8**, then **K**. The shot starts at the center of the source model cube. A shot ignores its owner, travels in a straight line, and stops at the first occupied voxel. It expires after three seconds. The velocity components are in voxels per second, clamped to ±512. A hit reports the target for one simulation tick. Scripts decide how to damage the object.
+To try projectiles, start with a fresh Snake scene, open [target.ts](examples/target.ts) in Code and press **F8**, then **K**. The shot starts at the center of the source model cube. Use `trajectory(shot, 80, 120)` to apply downward acceleration of 80 voxels/s² and set two seconds of remaining life. A shot ignores its owner, travels in a straight line, and stops at the first occupied voxel. By default it expires after three seconds. The velocity components are in voxels per second, clamped to ±512. A hit reports the target for one simulation tick. Scripts decide how to damage the object.
 
 ```ts
 // Save the shot ID when firing.
@@ -158,6 +158,41 @@ Press X, Y or Z for side, top or front slices. Toggle **Plane** to hide the slic
 
 Extrusion preserves source colors, stops at occupied cells and clips to the model. Undo reverses a whole drag. Depth includes the original cell. Extend counts added cells.
 
+## Animate a sprite
+
+In **Voxels**, select **+ Frame** in the Animation panel. Pick a model of the same size and set its duration in ticks (60 per second). Add more frames, move them up with ↑, and use **Preview**. The sequence loops. Save the project to keep the sequence with the model.
+
+Call `player.play(2)` once to start asset 2’s sequence. Call `player.play()` to freeze the current frame. The engine updates both geometry and collision shapes. It keeps the placement’s join and orientation. Damage stops the sequence so later frames cannot restore broken voxels. In C and Rust use `play_clip(id, 2)` or `play_clip(id, -1)`.
+
+## Sound and music
+
+The software mixer models four independent Game Boy-style chips. Each chip has four voices and its own 32-sample wave table. The interface uses Hz and game ticks. It does not emulate hardware registers or cycle timing.
+
+| Lane | Voice | Mode |
+|---|---|---|
+| 0 | Pulse with pitch sweep | Duty 0–3 selects 12.5%, 25%, 50%, 75% |
+| 1 | Pulse | Same duty settings |
+| 2 | Wave | Set samples 0–31 with `waveSample(chip, index, value)` using values 0–15 |
+| 3 | Noise | 0 selects a 15-bit sequence, 1 selects a 7-bit sequence |
+
+```ts
+import { voice, sound, tone, pressed, A } from "./vox";
+
+export function update(): void {
+  if (pressed(A)) {
+    const lead = voice(0, 0);
+    sound(lead, 0, -2, 3, 4);
+    tone(440, 12, lead, 2, 12);
+    tone(110, 12, voice(1, 2), 0, 8);
+  }
+}
+```
+
+- `voice(chip, lane)` selects one of 16 channels. Both indices start at 0.
+- `tone(hz, ticks, channel, mode, level)` triggers a note at level 0–15. Zero Hz stops it. A new trigger replaces the previous note on that channel. AssemblyScript defaults to `tone(hz, 6, 0, 2, 10)`.
+- `sound(channel, pan, envelope, sweep, period)` configures future notes. Pan is −1 for left, 0 for both, 1 for right. Envelope steps the level up or down every 1–7 units of 1/64 second on pulse and noise. Negative values fade out. Sweep adds or subtracts a fraction of the pitch every 1–7 units of 1/128 second on lane 0. A sweep of −3 subtracts 1/8. Zero disables the effect.
+- C and Rust use the same argument order and spell `wave_sample` and `debris_lifetime` with underscores. See [Snake](examples/snake.ts) for a loop that keeps music and effects on separate chips.
+
 ## Write a cartridge
 
 See [the C header](sdk/vox.h), [Rust SDK](sdk/rust/src/lib.rs), [C demo](examples/pier.c), and [Rust demo](sdk/rust/examples/hop.rs). Export a zero-argument update function with no return value. Optional init runs once. The only host import is env.vox, with six i32 arguments (opcode and five operands) and one i32 result. No WASI imports are available. Each simulation tick calls update before advancing physics by 1/60 second. Studio shares a soft 6 ms time slice across simulation work in each rendered frame. At a host boundary, unfinished WASM resumes with the previous call’s result next frame. A single host operation or Rapier step can run past the deadline. There are no per-operation charges. The 16 MiB guest memory sandbox and a separate one-million-unit WASM watchdog per callback protect the player from runaway scripts.
@@ -174,7 +209,7 @@ Ordinary calls return their result immediately. For independent writes, use `vx_
 
 ## Build and release
 
-Use stable Rust with Cargo and a graphics driver. For local AssemblyScript builds, install Node 22 and run `npm ci --ignore-scripts` once at the repository root. Run `cargo test --workspace --release --locked` and `cargo run --release`. For the browser install the wasm32 target and `cargo install wasm-bindgen-cli --version 0.2.130 --locked`, then run `bash packaging/web.sh`. Serve `target/site` over HTTPS or localhost.
+Use stable Rust with Cargo and a graphics driver. Linux builds also need pkg-config and the ALSA development package (`libasound2-dev` on Ubuntu, `alsa-lib` on Arch). For local AssemblyScript builds, install Node 22 and run `npm ci --ignore-scripts` once at the repository root. Run `cargo test --workspace --release --locked` and `cargo run --release`. For the browser install the wasm32 target and `cargo install wasm-bindgen-cli --version 0.2.130 --locked`, then run `bash packaging/web.sh`. Serve `target/site` over HTTPS or localhost.
 
 Linux builds include an AppImage desktop entry, icon, AppStream metadata and a cartridge MIME definition. The desktop integration tool determines whether it registers custom MIME types. The Windows NSIS installer registers the file type per user. Projects remain in the user's files after uninstall.
 

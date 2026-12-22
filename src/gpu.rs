@@ -53,13 +53,13 @@ pub struct Cache(HashMap<usize, (Weak<Cells>, Vec<Block>)>);
 pub struct Draw {
     view: View,
     instances: Vec<Block>,
-    uniforms: [[f32; 4]; 11],
-    shadows: usize,
+    uniforms: [[f32; 4]; 3],
+    shadows: Vec<u8>,
 }
 impl Cache {
     pub fn begin(&mut self, view: View) -> Draw {
         self.0.retain(|_, (weak, _)| weak.strong_count() > 0);
-        let mut uniforms = [[0.; 4]; 11];
+        let mut uniforms = [[0.; 4]; 3];
         for (i, v) in view.basis().iter().enumerate() {
             uniforms[i][..3].copy_from_slice(v);
         }
@@ -69,7 +69,7 @@ impl Cache {
             view,
             instances: vec![],
             uniforms,
-            shadows: 0,
+            shadows: vec![0; 96 * 96],
         }
     }
     pub fn add(
@@ -90,23 +90,6 @@ impl Cache {
             .0
             .entry(Arc::as_ptr(cells) as usize)
             .or_insert_with(|| (Arc::downgrade(cells), merge(cells)));
-        if shadow && draw.shadows < 8 && !mesh.is_empty() {
-            let mut min = [64f32; 3];
-            let mut max = [0f32; 3];
-            for block in mesh.iter() {
-                for i in 0..3 {
-                    min[i] = min[i].min(block.low[i]);
-                    max[i] = max[i].max(block.low[i] + block.size[i]);
-                }
-            }
-            draw.uniforms[3 + draw.shadows] = [
-                offset[0] + (min[0] + max[0]) * 0.5,
-                offset[1] + min[1],
-                offset[2] + (min[2] + max[2]) * 0.5,
-                (max[0] - min[0]).max(max[2] - min[2]) * 0.85,
-            ];
-            draw.shadows += 1;
-        }
         'blocks: for mut b in mesh.iter().copied() {
             for i in 0..3 {
                 let h = VOLUME[i] as f32 * 0.5;
@@ -115,6 +98,23 @@ impl Cache {
                 b.size[i] = (x + b.size[i]).min(h) - b.low[i];
                 if b.size[i] <= 0. {
                     continue 'blocks;
+                }
+            }
+            // Lowest caster per 2x2 column. One byte holds height + 57,
+            // with zero reserved for an empty column.
+            if shadow {
+                let range = |i: usize| {
+                    let start = (b.low[i] + 96.) * 0.5;
+                    start.floor() as usize..((start + b.size[i] * 0.5).ceil() as usize).min(96)
+                };
+                let h = (b.low[1].round() + 57.) as u8;
+                for z in range(2) {
+                    for x in range(0) {
+                        let cell = &mut draw.shadows[z * 96 + x];
+                        if *cell == 0 || h < *cell {
+                            *cell = h
+                        }
+                    }
                 }
             }
             b.color[3] = if highlight { 255 } else { 0 };
@@ -170,7 +170,7 @@ pub fn setup(state: &egui_wgpu::RenderState) {
         multiview: None,
         cache: None,
     });
-    let uniform = buffer(d, BufferUsages::UNIFORM, 176);
+    let uniform = buffer(d, BufferUsages::UNIFORM, 48 + 96 * 96);
     let group = d.create_bind_group(&BindGroupDescriptor {
         label: None,
         layout: &pipeline.get_bind_group_layout(0),
@@ -206,6 +206,7 @@ impl CallbackTrait for Draw {
             );
         }
         q.write_buffer(&r.uniform, 0, bytemuck::cast_slice(&self.uniforms));
+        q.write_buffer(&r.uniform, 48, &self.shadows);
         if !bytes.is_empty() {
             q.write_buffer(&r.blocks, 0, bytes);
         }

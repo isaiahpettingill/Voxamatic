@@ -24,6 +24,7 @@ pub struct Glyph {
     pub rgb: [u8; 3],
 }
 struct State {
+    synth: crate::audio::Synth,
     hud: Vec<Glyph>,
     pending_hud: Vec<Glyph>,
     pending_fx: Vec<crate::effects::Voxel>,
@@ -76,7 +77,7 @@ impl State {
             7 => w.remove(a) as i32,
             8 => w.strike(a, [b, c, d], e) as i32,
             9 => {
-                w.camera = [a as f32, b as f32, c as f32];
+                w.camera = [a as f64, b as f64, c as f64];
                 1
             }
             10 => w.contact(a, b) as i32,
@@ -109,13 +110,13 @@ impl State {
                 let Some(body) = w.entities.get(&a) else {
                     return 0;
                 };
-                let p = body.at.map(|x| x as f32);
-                let vel = w.velocity(a).unwrap();
-                let lead = e.clamp(0, 500) as f32 / 1000.;
+                let p = body.at.map(f64::from);
+                let vel = w.velocity(a).unwrap().map(f64::from);
+                let lead = e.clamp(0, 500) as f64 / 1000.;
                 w.camera = [
-                    p[0] + b as f32 + lead * vel[0],
-                    p[1] + c as f32,
-                    p[2] + d as f32 + lead * vel[2],
+                    p[0] + b as f64 + lead * vel[0],
+                    p[1] + c as f64,
+                    p[2] + d as f64 + lead * vel[2],
                 ];
                 1
             }
@@ -174,6 +175,15 @@ impl State {
                 .and_then(|h| h.local.get(b as usize))
                 .copied()
                 .unwrap_or(-1),
+            29 => w.effects.trajectory(a, b, c) as i32,
+            30 => w.animate(a, b) as i32,
+            31 => self.synth.note(a, b, c, d, e),
+            33 => self.synth.sample(a, b, c),
+            34 => self.synth.configure(a, b, c, d, e),
+            32 => {
+                w.debris_lifetime = a.max(0) as u32;
+                1
+            }
             28 => {
                 let Some(ch) = char::from_u32(d as u32) else {
                     return 0;
@@ -237,6 +247,7 @@ impl Game {
         let mut store = Store::new(
             &engine,
             State {
+                synth: Default::default(),
                 world: World::new(scene)?,
                 hud: vec![],
                 pending_hud: vec![],
@@ -280,6 +291,9 @@ impl Game {
             game.invoke(Task::Init, init, 0)?;
         }
         Ok(game)
+    }
+    pub(crate) fn audio(&self) -> Option<cpal::Stream> {
+        self.store.data().synth.open()
     }
     pub fn view(&self) -> Option<[f32; 3]> {
         self.store.data().view
@@ -345,7 +359,7 @@ impl Game {
                 std::mem::swap(&mut state.world.effects.voxels, &mut state.pending_fx);
                 state.pending_hud.clear();
                 state.pending_fx.clear();
-                state.world.step();
+                state.world.step_until(deadline);
                 self.physics_pending = false;
                 self.ticks -= 1.;
             } else if !(self.store.data().queues[2].is_empty()

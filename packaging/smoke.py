@@ -10,6 +10,17 @@ Thread(target=server.serve_forever, daemon=True).start()
 with sync_playwright() as pw:
     browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
     page = browser.new_page(viewport={"width": 1280, "height": 800})
+    # Headless Chromium mutes speakers. Check the actual Web Audio samples.
+    page.add_init_script("""
+        window.hasSound = false;
+        const start = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function(...args) {
+            if (!window.hasSound && this.buffer) {
+                window.hasSound = this.buffer.getChannelData(0).some(v => Math.abs(v) > 0.001);
+            }
+            return start.apply(this, args);
+        };
+    """)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda msg: print(msg.type, msg.text[:800]))
@@ -24,6 +35,7 @@ with sync_playwright() as pw:
         page.keyboard.down("d")
         page.wait_for_function("Number(document.querySelector('canvas').dataset.tick) > 18")
         page.keyboard.up("d")
+        page.wait_for_function("window.hasSound", timeout=5000)
         for key in ["w", "a", "s"]:
             tick = int(page.locator("canvas").get_attribute("data-tick"))
             page.keyboard.press(key, delay=40)

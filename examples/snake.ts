@@ -1,5 +1,5 @@
 // Snake • edit these values to change the pace.
-import { Body, body, spawn, view, text, voxel, random, held, pressed,
+import { Body, body, spawn, view, voice, sound, tone, text, voxel, random, held, pressed,
          UP, LEFT, DOWN, RIGHT, R1, START, A } from "./vox";
 
 const STEP = 14, BOOST = 6, GOLD_TIME = 240;
@@ -29,7 +29,7 @@ function reset(): void {
   state = READY;
   dir = EAST;
   turn = second = -1;
-  score = clock = phase = gold = combo = chain = burst = 0;
+  beat = score = clock = phase = gold = combo = chain = burst = 0;
   for (let i = 0; i < 4; ++i) {
     cells[i] = 85 - i;
     snake[i].teleport(x(cells[i]), 0, z(cells[i]));
@@ -94,13 +94,14 @@ function eat(): void {
   combo = chain > 0 ? min(5, combo + 1) : 1;
   chain = 180;
   gain = (gold ? 50 : 10) * combo * (held(R1) ? 2 : 1);
+  tone(gold ? 988 : 440 + combo * 55, 9);
   score += gain;
   best = max(best, score);
   origin = food;
   burst = 24;
 
   if (snake.length == CELLS) {
-    state = WIN;
+    state = WIN; tone(1320, 30, 1);
     fruit.teleport(0, -100, 0);
   } else scatter();
 }
@@ -117,14 +118,14 @@ function advance(): void {
   const col = head % WIDTH;
   const next = head + (dir == EAST ? 1 : dir == WEST ? -1 : dir == NORTH ? -WIDTH : WIDTH);
   if (next < 0 || next >= CELLS || (col == 0 && dir == WEST) || (col == WIDTH - 1 && dir == EAST)) {
-    state = CRASH;
+    state = CRASH; tone(110, 22, voice(0, 1), 2);
     return;
   }
 
   // The old tail vacates its square on this step.
   for (let i = 1; i < snake.length - 1; ++i) {
     if (cells[i] == next) {
-      state = CRASH;
+      state = CRASH; tone(110, 22, voice(0, 1), 2);
       return;
     }
   }
@@ -173,8 +174,22 @@ function numberAt(n: i32, right: i32, y: i32, color: i32): void {
   text(digits[n % 10], right, y, color);
 }
 
+// Chip 0 is free for game sounds. The other chips play the score.
+const melody: i32[] = [330,392,0,494,440,0,392,294,330,0,262,330,294,0,247,294];
+const bass: i32[] = [131,110,87,98];
+let beat = 0;
+function music(): void {
+  if (beat++ % 10 != 0) return;
+  const i = ((beat - 1) / 10) % 16;
+  sound(voice(1, 1), 0, -2);
+  tone(melody[i], 8, voice(1, 1), 1, 4);
+  if (i % 2 == 0) tone(bass[i / 4], 15, voice(2, 2), 0, 5);
+  tone(i % 4 == 2 ? 2200 : 7200, 2, voice(3, 3), 0, 2);
+}
+
 export function update(): void {
   if (state == RUN) {
+    music();
     if (gold && --gold == 0) fruit.asset = 2;
     if (chain) --chain;
     advance();

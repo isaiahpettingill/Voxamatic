@@ -145,3 +145,31 @@ pub fn world_text(text: &str, mut x: i32, y: i32, z: i32, rgb: i32) {
         x = x.saturating_add(6);
     }
 }
+pub fn trajectory(shot: i32, gravity: i32, life: i32) -> bool {
+    unsafe { vox(29, shot, gravity, life, 0, 0) != 0 }
+}
+pub fn play_clip(id: i32, clip: i32) -> bool {
+    unsafe { vox(30, id, clip, 0, 0, 0) != 0 }
+}
+pub fn tone(hz: i32, ticks: i32, channel: i32, mode: i32, level: i32) -> bool {
+    unsafe { vox(31, channel, hz, ticks, mode, level) != 0 }
+}
+pub fn debris_lifetime(ticks: i32) {
+    unsafe {
+        vox(32, ticks, 0, 0, 0, 0);
+    }
+}
+
+pub fn voice(chip: i32, lane: i32) -> i32 {
+    if (0..4).contains(&chip) && (0..4).contains(&lane) {
+        chip * 4 + lane
+    } else {
+        -1
+    }
+}
+pub fn wave_sample(chip: i32, index: i32, value: i32) -> bool {
+    unsafe { vox(33, chip, index, value, 0, 0) != 0 }
+}
+pub fn sound(channel: i32, pan: i32, envelope: i32, sweep: i32, period: i32) -> bool {
+    unsafe { vox(34, channel, pan, envelope, sweep, period) != 0 }
+}

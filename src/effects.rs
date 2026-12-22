@@ -31,6 +31,8 @@ struct Shot {
     velocity: Point,
     credit: Point,
     life: u32,
+    gravity: i32,
+    fall: i32,
     color: Color,
 }
 
@@ -57,9 +59,24 @@ impl Effects {
             velocity: v.map(|n| n.clamp(-512, 512)),
             credit: [0; 3],
             life: HZ * 3,
+            gravity: 0,
+            fall: 0,
             color,
         });
         self.next
+    }
+
+    pub fn trajectory(&mut self, id: i32, gravity: i32, ticks: i32) -> bool {
+        let Some(s) = self.shots.iter_mut().rev().find(|s| s.id == id) else {
+            return false;
+        };
+        if ticks <= 0 {
+            return false;
+        }
+        s.life = ticks as u32;
+        s.gravity = gravity;
+        s.fall = 0;
+        true
     }
 
     pub fn visible(&self, alpha: f32) -> impl Iterator<Item = Voxel> + '_ {
@@ -106,6 +123,9 @@ impl Effects {
         }
         self.shots.retain_mut(|shot| {
             shot.previous = shot.at;
+            let fall = shot.fall as i64 + shot.gravity as i64;
+            shot.velocity[1] = (shot.velocity[1] as i64 - fall / HZ as i64).clamp(-512, 512) as i32;
+            shot.fall = (fall % HZ as i64) as i32;
             for i in 0..3 {
                 shot.credit[i] += shot.velocity[i];
                 let delta = shot.credit[i] / HZ as i32;

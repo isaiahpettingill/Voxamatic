@@ -131,6 +131,19 @@ pub struct Asset {
     pub join: Join,
     pub paint: Vec<(Point, Color)>,
     pub parts: Vec<Part>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<(usize, u32)>,
+}
+pub fn frame_at(frames: &[(usize, u32)], tick: u64) -> Option<usize> {
+    let length: u64 = frames.iter().map(|f| u64::from(f.1)).sum();
+    let mut time = tick.checked_rem(length)?;
+    for &(id, n) in frames {
+        if time < u64::from(n) {
+            return Some(id);
+        }
+        time -= u64::from(n);
+    }
+    None
 }
 impl Asset {
     pub fn new(name: &str, size: i32, tile: bool) -> Self {
@@ -141,6 +154,7 @@ impl Asset {
             join: Join::Solid,
             paint: vec![],
             parts: vec![],
+            frames: vec![],
         }
     }
     pub fn brush(&mut self, p: Point, c: Option<Color>) {
@@ -179,6 +193,13 @@ impl Scene {
         let mut compiled: Vec<Arc<Cells>> = vec![];
         for (id, a) in self.assets.iter().enumerate() {
             ensure!(SIZES.contains(&a.size), "Invalid size for asset {id}");
+            for &(frame, ticks) in &a.frames {
+                ensure!(
+                    ticks > 0 && self.assets.get(frame).is_some_and(|f| f.size == a.size),
+                    "Invalid frame in {}",
+                    a.name
+                );
+            }
             let mut cells = Cells::new();
             for part in &a.parts {
                 ensure!(part.asset < id, "Parts must reference earlier assets");

@@ -31,6 +31,9 @@ fn all_join_modes_conserve_volume() {
     ] {
         let mut w = World::new(&block(8, join)).unwrap();
         assert_eq!(w.strike(1, [2; 3], 20), count);
+        while w.pending_fragments() > 0 {
+            w.step();
+        }
         assert_eq!(
             w.entities.values().map(|e| e.cells.len()).sum::<usize>(),
             512
@@ -45,9 +48,9 @@ fn all_join_modes_conserve_volume() {
     }
 }
 #[test]
-fn local_damage_respects_budget_and_remainder() {
+fn local_damage_preserves_remainder() {
     let mut w = World::new(&block(16, Join::Voxel)).unwrap();
-    assert_eq!(w.strike(1, [0; 3], 32), 0);
+
     assert_eq!(w.entities[&1].cells.len(), 4096);
     assert_eq!(w.strike(1, [0; 3], 0), 1);
     assert_eq!(w.entities[&1].cells.len(), 4095);
@@ -208,7 +211,10 @@ fn old_scripts_can_strike_solid_fragments_without_spending_fracture_budget() {
     .unwrap();
     let mut g = Game::new(&scene, &code).unwrap();
     g.step(0, 0).unwrap();
-    assert_eq!(g.world().entities.len(), 512);
+    assert_eq!(
+        g.world().entities.len() + g.world().pending_fragments(),
+        512
+    );
 }
 
 fn scheduled(wat_body: &str) -> Game {
@@ -508,4 +514,55 @@ fn snake_moves_through_grid_instead_of_jumping_a_tile() {
         x = next;
     }
     assert_eq!(x, -16);
+}
+
+#[test]
+fn large_strike_and_cleanup_preserve_authored_bodies() {
+    let mut w = World::new(&block(16, Join::Voxel)).unwrap();
+    w.debris_lifetime = 2;
+    for i in 1..=4097 {
+        assert_ne!(w.spawn(0, [8000 + i * 16, 0, 0], false, None), 0);
+    }
+    assert_eq!(w.strike(1, [0; 3], 32), 4096);
+    assert_eq!(w.pending_fragments(), 4096);
+    w.step();
+    assert!(w.pending_fragments() > 0 && w.pending_fragments() < 4096);
+    while w.pending_fragments() > 0 {
+        w.step();
+    }
+    w.step();
+    w.step();
+    assert_eq!(w.entities.len(), 4097);
+    assert_eq!(w.entities.keys().next(), Some(&2));
+}
+#[test]
+fn distant_world_and_animation() {
+    let mut s = block(8, Join::Solid);
+    s.assets.push(s.assets[0].clone());
+    s.assets[0].frames = vec![(1, 2), (0, 1)];
+    s.objects[0].dynamic = true;
+    s.objects[0].at = [100_000_001, 0, 0];
+    let mut w = World::new(&s).unwrap();
+    w.motion(1, [60., 0., 0.], false);
+    w.step();
+    assert_eq!(w.entities[&1].at[0], 100_000_001);
+    w.camera = [100_000_001., 0., 0.];
+    assert!(w.animate(1, 0));
+    for (i, asset) in [1, 1, 0, 1].into_iter().enumerate() {
+        w.step();
+        assert_eq!(w.entities[&1].asset, asset);
+        assert_eq!(w.entities[&1].at[0], 100_000_002 + i as i32);
+    }
+}
+#[test]
+fn trajectory_falls_and_expires() {
+    let mut w = World::new(&block(8, Join::Solid)).unwrap();
+    let shot = w.shoot(1, [60, 0, 0], PALETTE[0]);
+    assert!(w.effects.trajectory(shot, 120, 11));
+    for _ in 0..10 {
+        w.step();
+    }
+    assert_eq!(w.effects.visible(1.).next().unwrap().at, [14, 3, 4]);
+    w.step();
+    assert!(w.effects.visible(1.).next().is_none());
 }

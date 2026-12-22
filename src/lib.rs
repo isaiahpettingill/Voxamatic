@@ -1,3 +1,4 @@
+mod audio;
 pub mod cartridge;
 pub mod display;
 pub mod editor;

@@ -32,6 +32,7 @@ export class Body {
   flip(axis:i32=0):void { host(23,this.id,axis,0,0,0); }
   // Fire from the model center. Returns a shot ID for hit() on later ticks.
   shoot(vx:i32,vy:i32,vz:i32,rgb:i32=0xffcf66):i32 { return host(25,this.id,vx,vy,vz,rgb); }
+  play(clip:i32=-1):void { host(30,this.id,clip,0,0,0); }
   teleport(x:i32,y:i32,z:i32):void { host(14,this.id,x,y,z,0); }
   velocity(x:i32,y:i32,z:i32):void { host(5,this.id,x,y,z,0); }
   kick(x:i32,y:i32,z:i32):void { host(5,this.id,x,y,z,1); }
@@ -85,3 +86,16 @@ export function worldText(message:string,x:i32,y:i32,z:i32,rgb:i32=0xffcf66):voi
 }
 export function hit(shot:i32):i32 { return host(26,shot,0,0,0,0); }
 export function hitAt(shot:i32,axis:i32):i32 { return host(27,shot,axis,0,0,0); }
+
+export function trajectory(shot:i32,gravity:i32=80,life:i32=180):void { host(29,shot,gravity,life,0,0); }
+export function tone(hz:i32,ticks:i32=6,channel:i32=0,mode:i32=2,level:i32=10):void { host(31,channel,hz,ticks,mode,level); }
+export function debrisLifetime(ticks:i32):void { host(32,ticks,0,0,0,0); }
+
+// Chip 0..3, lane 0 pulse+sweep, 1 pulse, 2 wave, 3 noise.
+export function voice(chip:i32,lane:i32):i32 {
+  return chip>=0 && chip<4 && lane>=0 && lane<4 ? chip*4+lane : -1;
+}
+export function waveSample(chip:i32,index:i32,value:i32):void { host(33,chip,index,value,0,0); }
+export function sound(channel:i32,pan:i32=0,envelope:i32=0,sweep:i32=0,period:i32=0):void {
+  host(34,channel,pan,envelope,sweep,period);
+}

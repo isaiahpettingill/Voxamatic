@@ -22,6 +22,7 @@ anyhow="1"
 zip={version="2.4",default-features=false,features=["deflate"]}
 png="0.17"
 web-time="1"
+cpal={version="0.15.3",features=["wasm-bindgen"]}
 
 [lib]
 crate-type=["cdylib","rlib"]

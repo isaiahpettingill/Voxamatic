@@ -28,7 +28,7 @@ pub fn theme(ctx: &Context) {
     v.extreme_bg_color = BASE;
     v.faint_bg_color = TILE;
     v.selection.bg_fill = Color32::from_rgb(55, 102, 105);
-    v.selection.stroke = Stroke::new(1., TEAL);
+    v.selection.stroke = Stroke::new(1_f32, TEAL);
     v.hyperlink_color = TEAL;
     for (w, fill, fg) in [
         (&mut v.widgets.noninteractive, PANEL, TEXT),
@@ -39,8 +39,8 @@ pub fn theme(ctx: &Context) {
     ] {
         w.weak_bg_fill = fill;
         w.bg_fill = fill;
-        w.bg_stroke = Stroke::new(1., LINE);
-        w.fg_stroke = Stroke::new(1.5, fg);
+        w.bg_stroke = Stroke::new(1_f32, LINE);
+        w.fg_stroke = Stroke::new(1.5_f32, fg);
         w.corner_radius = CornerRadius::same(3);
         w.expansion = 0.;
     }
