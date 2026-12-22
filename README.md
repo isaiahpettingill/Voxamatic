@@ -2,7 +2,7 @@
 
 A Rust voxel studio and game runtime. [Open Studio on GitHub Pages](https://isaiahpettingill.github.io/Voxamatic/) or [download a desktop release](https://github.com/isaiahpettingill/Voxamatic/releases/latest).
 
-## Play Orchard Rush
+## Play Snake
 
 Press **F8**, then **D** to take the first cherry. Use **WASD** to steer. Each bite grows your snake. Keep clear of the rim and your tail. Fill all 160 squares to win.
 
@@ -10,7 +10,7 @@ Press **F8**, then **D** to take the first cherry. Use **WASD** to steer. Each b
 - Eat again within three seconds to build a multiplier up to 5×. Every third fruit starts gold for four seconds and is worth five times as much.
 - Press **Enter** to pause or resume. After a crash, press **Space** and choose a direction to retry. The best score lasts until you leave Play with **Esc**.
 
-The [starter script](examples/orchard.ts) uses the first four placements for the snake and the fifth for the fruit. Edit their models in **Voxels**. Change STEP, BOOST, and GOLD_TIME in **Code** to tune the game. The C and Rust templates still use the Pier physics scene.
+The [starter script](examples/snake.ts) uses the first four placements for the snake and the fifth for the fruit. Edit their models in **Voxels**. Change STEP, BOOST, and GOLD_TIME in **Code** to tune the game. The C and Rust templates still use the Pier physics scene.
 
 | Controller | Keyboard | Mask |
 |---|---|---|
@@ -21,16 +21,29 @@ The [starter script](examples/orchard.ts) uses the first four placements for the
 
 The engine reads physical keys. The browser or OS can intercept reserved shortcuts.
 
+## Turn or flip a model
+
+In World, choose a model to stamp or select an existing object. Use **Turn** on X, Y or Z for a quarter turn. Hold Shift to reverse it. **Flip** mirrors the chosen axis. **Reset** restores the original orientation. Linked parts have the same controls. Each instance pivots around the center of its model cube and keeps its position. Changes to the source model update all instances.
+
+```ts
+player.face(1);    // Absolute direction, 0 east, 1 south, 2 west, 3 north
+player.turn(-1);   // Relative quarter turn about Y
+player.turn(1, 2); // Quarter turn about Z
+player.flip(0);    // Mirror X
+```
+
+Axes are X = 0, Y = 1 and Z = 2. Face resets any prior flips or turns. C and Rust use the same calls with a body ID first and explicit arguments. Snake uses one head for every direction. With its isometric camera, D moves down-right, W up-right, A up-left and S down-left. Game labels use a 5 × 7 voxel font, with the existing 9-unit advance.
+
 ## Create a project
 
-Run the installed executable as `voxamatic`, or use `cargo run --release --` in its place. With no arguments, Studio opens the current project or creates an AssemblyScript starter under the home directory in `Voxamatic/Orchard Rush`.
+Run the installed executable as `voxamatic`, or use `cargo run --release --` in its place. With no arguments, Studio opens the current project or creates an AssemblyScript starter under the home directory in `Voxamatic/Snake`.
 
 ```sh
-voxamatic new Orchard
-voxamatic Orchard
-voxamatic build Orchard
-voxamatic pack Orchard
-voxamatic Orchard/game.vxgame
+voxamatic new Snake
+voxamatic Snake
+voxamatic build Snake
+voxamatic pack Snake
+voxamatic Snake/game.vxgame
 ```
 
 ### Start with AssemblyScript
@@ -57,13 +70,13 @@ In the browser, **Save** in Code downloads `main.ts`. **Export .vxgame** builds 
 
 ### C and Rust
 
-For C, use `voxamatic new OrchardC c`. Both C and Rust projects use external builds. Save the code, run Make in the project, then press Play to reload the WASM module. The C template includes an initial build. The reference command uses Clang and wasm-ld. From the project directory run
+For C, use `voxamatic new SnakeC c`. Both C and Rust projects use external builds. Save the code, run Make in the project, then press Play to reload the WASM module. The C template includes an initial build. The reference command uses Clang and wasm-ld. From the project directory run
 
 ```sh
 clang --target=wasm32 -ffreestanding -nostdlib -Os -Isdk -Wl,--no-entry,--export=update,--export-if-defined=init,--export-if-defined=input,--allow-undefined -o game.wasm main.c
 ```
 
-For Rust, run `voxamatic new OrchardRust rust`, install the target with `rustup target add wasm32-unknown-unknown`, then use `make -C OrchardRust`. Without Make, run `cargo build --release --target wasm32-unknown-unknown` in the Rust project and copy `target/wasm32-unknown-unknown/release/game.wasm` to the project root. The Rust example binds K to jump.
+For Rust, run `voxamatic new SnakeRust rust`, install the target with `rustup target add wasm32-unknown-unknown`, then use `make -C SnakeRust`. Without Make, run `cargo build --release --target wasm32-unknown-unknown` in the Rust project and copy `target/wasm32-unknown-unknown/release/game.wasm` to the project root. The Rust example binds K to jump.
 
 ### Manifest
 
@@ -74,7 +87,7 @@ Only the models directory and the path to the build product are required in `man
   "models": "models",
   "wasm": "game.wasm",
   "source": "main.ts",
-  "title": "Orchard",
+  "title": "Snake",
   "author": "Your name",
   "license": "MIT"
 }
@@ -99,7 +112,7 @@ Format 1 uses four root files. The manifest stores the metadata, numeric format 
 4. Open **World** and click an asset. Set **Y** and **Snap**, then click to place the preview. Hold Shift while stamping to use the height of the visible surface. Drag with the middle button to pan or the right button to orbit. Scroll to zoom. In **Select**, click an object and drag its X, Y or Z handle. Hold Shift for one-voxel steps. Click an instance in the grouped scene list to focus it. **Project** contains cartridge metadata and **Clear placements**. Undo restores the previous scene.
 5. Each placement can be fixed or dynamic. Solid holds the model together. Chunk detaches 4³ regions, Slice detaches horizontal layers and Voxel detaches individual cells. A script calls strike to apply damage. Detached groups become solid bodies. A strike over 512 pieces or the 4096-body simulation limit fails without changing the object.
 
-Use `view(0, 56, 445)` to set yaw and pitch in degrees and zoom in percent. The world has no wall at the display edge. Rapier uses floating-point coordinates, so precision decreases far from the origin. Y is up. Dynamic bodies translate with locked rotation and continuous collision detection. The display clips to 192 × 112 × 192 voxels centered on the camera. Wgpu draws merged boxes with depth testing, directional light, edge highlights, distance haze and contact shadows for up to eight dynamic bodies. Browsers can use WebGPU or WebGL2. The 640 × 416 coordinate system sets the projection and HUD layout. The GPU rasterizes at the viewport resolution.
+Use `view(45, 35, 370)` to set yaw and pitch in degrees and zoom in percent. The world has no wall at the display edge. Rapier uses floating-point coordinates, so precision decreases far from the origin. Y is up. Dynamic bodies translate with locked rotation and continuous collision detection. The display clips to 192 × 112 × 192 voxels centered on the camera. Wgpu draws merged boxes with depth testing, directional light, edge highlights, distance haze and contact shadows for up to eight dynamic bodies. Browsers can use WebGPU or WebGL2. The 640 × 416 coordinate system sets the projection and HUD layout. The GPU rasterizes at the viewport resolution.
 
 ### Sculpt a model
 

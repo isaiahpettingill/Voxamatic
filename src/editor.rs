@@ -18,6 +18,51 @@ mod skin;
 mod tools;
 use skin::*;
 const TEAL: Color32 = Color32::from_rgb(97, 224, 194);
+fn transform_controls(ui: &mut Ui, t: &mut Transform) {
+    for (label, turn) in [("Turn", true), ("Flip", false)] {
+        ui.horizontal(|ui| {
+            ui.label(label);
+            for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
+                let tip = if turn {
+                    "Turn 90 degrees. Hold Shift to reverse."
+                } else {
+                    "Mirror along this axis"
+                };
+                if ui.button(name).on_hover_text(tip).clicked() {
+                    *t = if turn {
+                        t.turn(
+                            axis,
+                            if ui.input(|i| i.modifiers.shift) {
+                                -1
+                            } else {
+                                1
+                            },
+                        )
+                    } else {
+                        t.flip(axis)
+                    };
+                }
+            }
+        });
+    }
+    if !t.identity() {
+        ui.horizontal_wrapped(|ui| {
+            let axes = t.axes().map(|a| match a {
+                1 => "X",
+                2 => "Y",
+                3 => "Z",
+                -1 => "-X",
+                -2 => "-Y",
+                _ => "-Z",
+            });
+            ui.monospace(axes.join(" "));
+            if ui.small_button("Reset").clicked() {
+                *t = Transform::default();
+            }
+        });
+    }
+}
+
 fn coords(ui: &mut Ui, p: &mut Point) {
     ui.horizontal_wrapped(|ui| {
         for (axis, v) in ["X ", "Y ", "Z "].into_iter().zip(p) {
@@ -75,6 +120,8 @@ pub struct Studio {
     selected: Option<usize>,
     design: bool,
     stamp: bool,
+    stamp_transform: Transform,
+    variants: std::collections::HashMap<(usize, Transform), Arc<Cells>>,
     dynamic: bool,
     size: i32,
     tile: bool,
@@ -107,7 +154,7 @@ impl Studio {
         s.source = if let Some(src) = &p.source {
             match p.source_text() {
                 Ok(text) => {
-                    let built = text == include_str!("../examples/orchard.ts")
+                    let built = text == include_str!("../examples/snake.ts")
                         && std::fs::read(p.root.join(&p.wasm))
                             .is_ok_and(|bytes| bytes == include_bytes!("../examples/starter.wasm"))
                         && p.sdk().is_ok_and(|sdk| sdk == code::SDK);
@@ -174,6 +221,8 @@ impl Studio {
 
             design: false,
             stamp: false,
+            stamp_transform: Default::default(),
+            variants: Default::default(),
             dynamic: false,
             size: 8,
             tile: false,
@@ -342,6 +391,7 @@ impl Studio {
         if let Some(s) = from.pop() {
             to.push(std::mem::replace(&mut self.scene, s));
             self.last = self.scene.clone();
+            self.variants.clear();
             self.cache = self.scene.compile().unwrap();
             self.selected = None;
             self.pull = None;
@@ -362,6 +412,7 @@ impl Studio {
                                 *new = old.clone();
                             }
                         }
+                        self.variants.clear();
                         self.cache = cache;
                     }
                     if !self.editing {
@@ -383,6 +434,7 @@ impl Studio {
                 }
                 Err(err) => {
                     self.scene = self.last.clone();
+                    self.variants.clear();
                     self.cache = self.scene.compile().unwrap();
                     self.selected = None;
                     self.asset = self.asset.min(self.cache.len() - 1);
@@ -623,6 +675,7 @@ impl Studio {
                             );
                             if res.clicked() {
                                 self.asset = i;
+                                self.stamp_transform = Default::default();
                                 self.offset = [0; 3];
                                 self.selected = None;
                                 self.snap = a.size;
@@ -641,6 +694,9 @@ impl Studio {
             swatches(ui, &mut self.color);
         } else {
             section(ui, "PLACEMENT");
+            if self.stamp {
+                transform_controls(ui, &mut self.stamp_transform);
+            }
             ui.checkbox(&mut self.dynamic, "Dynamic body");
             ui.label(
                 RichText::new("Click to stamp. Hold Shift to use the surface height. Double-click an asset to edit it.")
@@ -687,6 +743,7 @@ impl Studio {
                 coords(ui, &mut self.offset);
                 if ui.button("+ Link at offset").clicked() {
                     self.scene.assets[self.asset].parts.push(Part {
+                        transform: Default::default(),
                         asset: self.child,
                         at: self.offset,
                     });
@@ -704,6 +761,7 @@ impl Studio {
                     }
                 });
                 coords(ui, &mut p.at);
+                transform_controls(ui, &mut p.transform);
             }
             if let Some(i) = remove {
                 self.scene.assets[self.asset].parts.remove(i);
@@ -729,6 +787,8 @@ impl Studio {
                         self.design = true;
                     }
                 });
+                section(ui, "TRANSFORM");
+                transform_controls(ui, &mut o.transform);
                 section(ui, "PHYSICS");
                 ui.checkbox(&mut o.dynamic, "Dynamic body");
                 material(ui, &mut o.join);
@@ -1055,7 +1115,12 @@ impl Studio {
                     let start = draw.count();
                     self.gpu.add(
                         &mut draw,
-                        &self.cache[o.asset],
+                        self.variants
+                            .entry((o.asset, o.transform))
+                            .or_insert_with(|| {
+                                o.transform
+                                    .orient(&self.cache[o.asset], self.scene.assets[o.asset].size)
+                            }),
                         o.at.map(|v| v as f32),
                         self.selected == Some(i),
                         o.dynamic,
@@ -1097,7 +1162,14 @@ impl Studio {
                         if valid {
                             self.gpu.add(
                                 &mut draw,
-                                &self.cache[self.asset],
+                                self.variants
+                                    .entry((self.asset, self.stamp_transform))
+                                    .or_insert_with(|| {
+                                        self.stamp_transform.orient(
+                                            &self.cache[self.asset],
+                                            self.scene.assets[self.asset].size,
+                                        )
+                                    }),
                                 at.map(|v| v as f32),
                                 true,
                                 false,
@@ -1105,6 +1177,7 @@ impl Studio {
                             if response.clicked() {
                                 self.selected = Some(self.scene.objects.len());
                                 self.scene.objects.push(Placement {
+                                    transform: self.stamp_transform,
                                     asset: self.asset,
                                     at,
                                     dynamic: self.dynamic,
@@ -1117,21 +1190,11 @@ impl Studio {
                 }
             }
         }
+        if let Some(game) = &self.game {
+            draw.hud(game.hud());
+        }
         ui.painter()
             .add(egui_wgpu::Callback::new_paint_callback(rect, draw));
-        if let Some(g) = &self.game {
-            let painter = ui.painter().with_clip_rect(rect);
-            for glyph in g.hud() {
-                let [r, g, b] = glyph.rgb;
-                painter.text(
-                    rect.min + vec2(glyph.x as f32, glyph.y as f32) * scale,
-                    Align2::LEFT_TOP,
-                    glyph.ch,
-                    FontId::monospace(14. * scale),
-                    Color32::from_rgb(r, g, b),
-                );
-            }
-        }
         if playing {
             return;
         }

@@ -21,6 +21,9 @@ static inline int speed(int id,int axis){return vox(12,id,axis,0,0,0);}
 static inline int next_id(int after){return vox(13,after,0,0,0,0);}
 static inline int teleport(int id,int x,int y,int z){return vox(14,id,x,y,z,0);}
 static inline int set_asset(int id,int model){return vox(15,id,model,0,0,0);}
+static inline int face(int id,int direction){return vox(21,id,direction,0,0,0);}
+static inline int turn(int id,int quarters,int axis){return vox(22,id,axis,quarters,0,0);}
+static inline int flip(int id,int axis){return vox(23,id,axis,0,0,0);}
 static inline void label(int x,int y,const char *text,int rgb){
     while (*text) {
         unsigned word = 0;
@@ -35,7 +38,7 @@ static inline int nearest_breakable(int id,int radius){return vox(18,id,radius,0
 // Queued writes return acceptance only. Use synchronous calls for results.
 enum vx_priority { VX_INPUT=1, VX_NORMAL=2, VX_BACKGROUND=3 };
 enum vx_write { VX_MOTION=5, VX_SPAWN=6, VX_DESPAWN=7, VX_STRIKE=8,
-                VX_CAMERA=9, VX_TELEPORT=14, VX_SET_ASSET=15, VX_FOLLOW=17 };
+                VX_CAMERA=9, VX_TELEPORT=14, VX_SET_ASSET=15, VX_FOLLOW=17, VX_FACE=21, VX_TURN=22, VX_FLIP=23 };
 static inline int vx_queue(enum vx_priority priority, enum vx_write op,
                            int a,int b,int c,int d,int e) {
     return vox((priority<<8)|op,a,b,c,d,e);

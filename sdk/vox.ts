@@ -26,6 +26,10 @@ export class Body {
   get vy():i32 { return host(12,this.id,1,0,0,0); }
   get vz():i32 { return host(12,this.id,2,0,0,0); }
 
+  // Absolute heading, then relative quarter turns or mirrors. X=0, Y=1, Z=2.
+  face(direction:i32):void { host(21,this.id,direction,0,0,0); }
+  turn(quarters:i32=1,axis:i32=1):void { host(22,this.id,axis,quarters,0,0); }
+  flip(axis:i32=0):void { host(23,this.id,axis,0,0,0); }
   teleport(x:i32,y:i32,z:i32):void { host(14,this.id,x,y,z,0); }
   velocity(x:i32,y:i32,z:i32):void { host(5,this.id,x,y,z,0); }
   kick(x:i32,y:i32,z:i32):void { host(5,this.id,x,y,z,1); }

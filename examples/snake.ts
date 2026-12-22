@@ -1,4 +1,4 @@
-// Orchard Rush • edit these values to change the pace.
+// Snake • edit these values to change the pace.
 import { Body, body, spawn, view, text, random, held, pressed,
          UP, LEFT, DOWN, RIGHT, R1, START, A } from "./vox";
 
@@ -21,7 +21,7 @@ function x(cell: i32): i32 { return (cell % WIDTH - 8) * 8; }
 function z(cell: i32): i32 { return (cell / WIDTH - 5) * 8; }
 
 export function init(): void {
-  view(0, 56, 445);
+  view(45, 35, 370);
   reset();
 }
 
@@ -36,9 +36,9 @@ function reset(): void {
     cells[i] = 85 - i;
     snake[i].teleport(x(cells[i]), 0, z(cells[i]));
   }
-  snake[0].asset = EAST;
+  snake[0].face(EAST);
   food = 89;
-  fruit.asset = 5;
+  fruit.asset = 2;
   fruit.teleport(x(food), 0, z(food));
 }
 
@@ -88,7 +88,7 @@ function scatter(): void {
     }
   }
   gold = (snake.length - 3) % 3 == 0 ? GOLD_TIME : 0;
-  fruit.asset = gold ? 6 : 5;
+  fruit.asset = gold ? 3 : 2;
   fruit.teleport(x(food), 0, z(food));
 }
 
@@ -100,7 +100,7 @@ function eat(): void {
   best = max(best, score);
   origin = food;
   burst = 24;
-  while (sparks.length < 4) sparks.push(spawn(7, x(food), 7, z(food), false));
+  while (sparks.length < 4) sparks.push(spawn(4, x(food), 7, z(food), false));
   if (snake.length == CELLS) {
     state = WIN;
     fruit.teleport(0, -100, 0);
@@ -128,10 +128,10 @@ function advance(): void {
       return;
     }
   }
-  if (next == food) snake.push(spawn(4, 0, 0, 0, false));
+  if (next == food) snake.push(spawn(1, 0, 0, 0, false));
   for (let i = snake.length - 1; i > 0; --i) cells[i] = cells[i - 1];
   cells[0] = next;
-  if (snake[0].asset != dir) snake[0].asset = dir;
+  snake[0].face(dir);
   for (let i = 0; i < snake.length; ++i) {
     snake[i].teleport(x(cells[i]), 0, z(cells[i]));
   }
@@ -158,7 +158,7 @@ function numberAt(n: i32, right: i32, y: i32, color: i32): void {
 
 export function update(): void {
   if (state == RUN) {
-    if (gold && --gold == 0) fruit.asset = 5;
+    if (gold && --gold == 0) fruit.asset = 2;
     if (chain) --chain;
     const pace = max(8, STEP - (snake.length - 4) / 3);
     if (++clock >= (held(R1) ? BOOST : pace)) {
@@ -168,7 +168,7 @@ export function update(): void {
   }
   if (state <= RUN) animate();
 
-  text("ORCHARD RUSH", 30, 9, GREEN);
+  text("SNAKE", 30, 9, GREEN);
   text("SCORE", 221, 9, WHITE);
   numberAt(score, 321, 9, GOLD);
   text("BEST", 491, 9, WHITE);

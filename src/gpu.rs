@@ -225,6 +225,28 @@ impl CallbackTrait for Draw {
     }
 }
 impl Draw {
+    // Alpha 128 selects the HUD projection. Keep glyphs in the same
+    // instanced draw as world blocks, with depth reserved in front.
+    pub fn hud(&mut self, glyphs: &[crate::script::Glyph]) {
+        for g in glyphs {
+            let [r, gc, b] = g.rgb;
+            for (row, bits) in crate::font::rows(g.ch).into_iter().enumerate() {
+                for col in 0..5 {
+                    if bits & (16 >> col) != 0 {
+                        self.instances.push(Block {
+                            low: [
+                                g.x as f32 + col as f32 * 1.5,
+                                g.y as f32 + row as f32 * 1.8,
+                                0.,
+                            ],
+                            size: [1.5, 1.8, 1.5],
+                            color: [r, gc, b, 128],
+                        });
+                    }
+                }
+            }
+        }
+    }
     pub fn fit(&mut self, pixels_per_unit: f32, size: egui::Vec2) {
         self.uniforms[0][3] = 2. * self.view.zoom * pixels_per_unit / size.x;
         self.uniforms[1][3] = 2. * self.view.zoom * pixels_per_unit / size.y;

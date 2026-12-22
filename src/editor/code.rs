@@ -2,7 +2,7 @@ use super::*;
 use egui_code_editor::{CodeEditor, ColorTheme, Syntax};
 use std::sync::mpsc::{self, Receiver};
 
-const STARTER: &str = include_str!("../../examples/orchard.ts");
+const STARTER: &str = include_str!("../../examples/snake.ts");
 pub(super) const SDK: &str = include_str!("../../sdk/vox.ts");
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Action {
@@ -306,6 +306,9 @@ impl Studio {
                     "PLAYER",
                     &[
                         ("player.move(24)", "Move with WASD"),
+                        ("player.face(1)", "Face south (0 = east)"),
+                        ("player.turn()", "Turn 90 degrees on Y"),
+                        ("player.flip(0)", "Mirror on X"),
                         ("player.jump()", "Jump on contact"),
                         ("player.follow()", "Follow with the camera"),
                         ("player.smash()", "Hit a nearby breakable"),

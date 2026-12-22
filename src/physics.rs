@@ -1,9 +1,9 @@
-use crate::model::Point;
 use crate::model::*;
+use crate::model::{Point, Transform};
 use anyhow::{ensure, Result};
 use rapier3d::prelude::*;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -13,6 +13,8 @@ pub struct Entity {
     pub cells: Arc<Cells>,
     pub join: Join,
     pub asset: usize,
+    pub transform: Transform,
+    damaged: bool,
     previous: [f32; 3],
     handle: RigidBodyHandle,
 }
@@ -29,6 +31,8 @@ pub struct World {
     ccd: CCDSolver,
     pub entities: BTreeMap<i32, Entity>,
     next: i32,
+    sizes: Vec<i32>,
+    variants: HashMap<(usize, Transform), (Arc<Cells>, SharedShape)>,
     templates: Vec<(Arc<Cells>, Option<SharedShape>, Join)>,
     pub camera: [f32; 3],
     pub tick: u32,
@@ -79,11 +83,13 @@ impl World {
         };
         for (a, c) in scene.assets.iter().zip(scene.compile()?) {
             let shape = mesh(&c);
+            w.sizes.push(a.size);
             w.templates.push((c, shape, a.join));
         }
         for o in &scene.objects {
+            let id = w.spawn(o.asset, o.at, o.dynamic, Some(o.join));
             ensure!(
-                w.spawn(o.asset, o.at, o.dynamic, Some(o.join)) != 0,
+                id != 0 && w.set_transform(id, o.transform),
                 "Cannot place empty asset {}",
                 o.asset
             );
@@ -98,6 +104,8 @@ impl World {
             Entity {
                 cells,
                 asset,
+                transform: Transform::default(),
+                damaged: false,
                 join: join.unwrap_or(default),
                 previous: [0.; 3],
                 handle: RigidBodyHandle::invalid(),
@@ -179,16 +187,66 @@ impl World {
         self.bodies[e.handle].set_translation(at.map(|v| v as f32).into(), true);
         true
     }
+    fn variant(&mut self, asset: usize, t: Transform) -> Option<(Arc<Cells>, SharedShape)> {
+        let (source, shape, _) = self.templates.get(asset)?;
+        if t.identity() {
+            return Some((source.clone(), shape.clone()?));
+        }
+        if let Some(pair) = self.variants.get(&(asset, t)) {
+            return Some(pair.clone());
+        }
+        let cells = t.orient(source, self.sizes[asset]);
+        let shape = mesh(&cells)?;
+        self.variants
+            .insert((asset, t), (cells.clone(), shape.clone()));
+        Some((cells, shape))
+    }
+    pub fn set_transform(&mut self, id: i32, t: Transform) -> bool {
+        let Some(e) = self.entities.get(&id) else {
+            return false;
+        };
+        if e.transform == t {
+            return true;
+        }
+        let (cells, shape) = if e.damaged {
+            // Reorient surviving voxels only. Never restore a broken model.
+            let size = self.sizes[e.asset];
+            let inverse = e.transform.inverse();
+            let cells = Arc::new(
+                e.cells
+                    .iter()
+                    .map(|(&p, &c)| (t.apply(inverse.apply(p, size), size), c))
+                    .collect::<Cells>(),
+            );
+            let Some(shape) = mesh(&cells) else {
+                return false;
+            };
+            (cells, shape)
+        } else {
+            let Some(pair) = self.variant(e.asset, t) else {
+                return false;
+            };
+            pair
+        };
+        let e = self.entities.get_mut(&id).unwrap();
+        e.transform = t;
+        e.cells = cells;
+        self.colliders[self.bodies[e.handle].colliders()[0]].set_shape(shape);
+        self.bodies[e.handle].wake_up(true);
+        true
+    }
     pub fn set_asset(&mut self, id: i32, asset: usize) -> bool {
-        let Some((cells, Some(shape), join)) = self.templates.get(asset).cloned() else {
+        let Some(e) = self.entities.get(&id) else {
             return false;
         };
-        let Some(e) = self.entities.get_mut(&id) else {
+        let Some((cells, shape)) = self.variant(asset, e.transform) else {
             return false;
         };
+        let e = self.entities.get_mut(&id).unwrap();
         e.cells = cells;
         e.asset = asset;
-        e.join = join;
+        e.damaged = false;
+        e.join = self.templates[asset].2;
         self.colliders[self.bodies[e.handle].colliders()[0]].set_shape(shape);
         self.bodies[e.handle].wake_up(true);
         true
@@ -217,10 +275,13 @@ impl World {
             return 0;
         }
         let r2 = radius.clamp(0, 112).pow(2);
+        let transform = e.transform;
+        let inverse = transform.inverse();
+        let group = |p| e.join.group(inverse.apply(p, self.sizes[e.asset]));
         let mut keys = HashSet::new();
         for &p in e.cells.keys() {
             if (0..3).map(|i| (p[i] - local[i]).pow(2)).sum::<i32>() <= r2 {
-                keys.insert(e.join.group(p));
+                keys.insert(group(p));
             }
             if keys.len() > 512 {
                 return 0;
@@ -232,7 +293,7 @@ impl World {
         let mut pieces = BTreeMap::new();
         let mut rest = Cells::new();
         for (&p, &c) in e.cells.iter() {
-            let k = e.join.group(p);
+            let k = group(p);
             if keys.contains(&k) {
                 pieces.entry(k).or_insert_with(Cells::new).insert(p, c);
             } else {
@@ -248,6 +309,7 @@ impl World {
         if let Some(shape) = mesh(&rest) {
             let e = self.entities.get_mut(&id).unwrap();
             e.cells = Arc::new(rest);
+            e.damaged = true;
             self.colliders[self.bodies[e.handle].colliders()[0]].set_shape(shape);
             self.bodies[e.handle].wake_up(true);
         } else {
@@ -260,6 +322,8 @@ impl World {
             let n = self.insert(
                 Entity {
                     asset,
+                    transform,
+                    damaged: true,
                     cells: Arc::new(cells),
                     join: Join::Solid,
                     previous: [0.; 3],

@@ -41,7 +41,7 @@ impl State {
         // retain the original synchronous ABI and return values.
         if (0x100..0x400).contains(&op) {
             let kind = op & 255;
-            if !matches!(kind, 5..=9 | 14 | 15 | 17) {
+            if !matches!(kind, 5..=9 | 14 | 15 | 17 | 21..=23) {
                 return 0;
             }
             self.queues[(op as usize >> 8) - 1].push_back([kind, a, b, c, d, e]);
@@ -133,6 +133,18 @@ impl State {
                     })
                     .min_by(|x, y| x.1.total_cmp(&y.1))
                     .map_or(0, |x| x.0)
+            }
+            21..=23 => {
+                let Some(body) = w.entities.get(&a) else {
+                    return 0;
+                };
+                let t = match op {
+                    21 => crate::model::Transform::default().turn(1, b),
+                    22 if (0..3).contains(&b) => body.transform.turn(b as usize, c),
+                    23 if (0..3).contains(&b) => body.transform.flip(b as usize),
+                    _ => return 0,
+                };
+                w.set_transform(a, t) as i32
             }
             20 => {
                 self.view = Some([

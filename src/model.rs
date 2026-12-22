@@ -4,6 +4,85 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 pub type Point = [i32; 3];
 pub type Color = [u8; 3];
 pub type Cells = BTreeMap<Point, Color>;
+// Signed, one-based source axes for each output axis. Integer transforms
+// preserve voxel centers, including even-sized models with half-cell pivots.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "[i8; 3]")]
+pub struct Transform([i8; 3]);
+impl Default for Transform {
+    fn default() -> Self {
+        Self([1, 2, 3])
+    }
+}
+impl TryFrom<[i8; 3]> for Transform {
+    type Error = &'static str;
+    fn try_from(axes: [i8; 3]) -> Result<Self, Self::Error> {
+        let mut idx = axes.map(i8::unsigned_abs);
+        idx.sort_unstable();
+        if idx == [1, 2, 3] {
+            Ok(Self(axes))
+        } else {
+            Err("Expected three distinct signed axes")
+        }
+    }
+}
+impl Transform {
+    pub fn identity(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn turn(mut self, axis: usize, quarters: i32) -> Self {
+        // Positive Y turns take east (+X) to south (+Z).
+        let (a, b) = match axis {
+            0 => (1, 2),
+            1 => (0, 2),
+            2 => (0, 1),
+            _ => return self,
+        };
+        for _ in 0..quarters.rem_euclid(4) {
+            self.0.swap(a, b);
+            self.0[a] *= -1;
+        }
+        self
+    }
+    pub fn flip(mut self, axis: usize) -> Self {
+        if let Some(a) = self.0.get_mut(axis) {
+            *a *= -1;
+        }
+        self
+    }
+    pub fn apply(self, point: Point, size: i32) -> Point {
+        self.0.map(|axis| {
+            let v = point[axis.unsigned_abs() as usize - 1];
+            if axis < 0 {
+                size - 1 - v
+            } else {
+                v
+            }
+        })
+    }
+    pub fn inverse(self) -> Self {
+        let mut axes = [0; 3];
+        for (i, a) in self.0.into_iter().enumerate() {
+            axes[a.unsigned_abs() as usize - 1] = a.signum() * (i as i8 + 1);
+        }
+        Self(axes)
+    }
+    pub fn orient(self, cells: &Arc<Cells>, size: i32) -> Arc<Cells> {
+        if self.identity() {
+            return cells.clone();
+        }
+        Arc::new(
+            cells
+                .iter()
+                .map(|(&p, &c)| (self.apply(p, size), c))
+                .collect(),
+        )
+    }
+    pub fn axes(self) -> [i8; 3] {
+        self.0
+    }
+}
+
 pub const SIZES: [i32; 4] = [8, 16, 32, 64];
 pub const PALETTE: [Color; 12] = [
     [36, 40, 61],
@@ -39,6 +118,8 @@ impl Join {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Part {
+    #[serde(default, skip_serializing_if = "Transform::identity")]
+    pub transform: Transform,
     pub asset: usize,
     pub at: Point,
 }
@@ -73,6 +154,8 @@ impl Asset {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Placement {
+    #[serde(default, skip_serializing_if = "Transform::identity")]
+    pub transform: Transform,
     pub asset: usize,
     pub at: Point,
     pub dynamic: bool,
@@ -110,6 +193,7 @@ impl Scene {
                 );
                 budget -= compiled[part.asset].len();
                 for (p, c) in compiled[part.asset].iter() {
+                    let p = part.transform.apply(*p, self.assets[part.asset].size);
                     cells.insert(std::array::from_fn(|i| p[i] + part.at[i]), *c);
                 }
             }
@@ -194,11 +278,13 @@ impl Scene {
         tower.join = Join::Slice;
         for y in [0, 8] {
             tower.parts.push(Part {
+                transform: Default::default(),
                 asset: 1,
                 at: [0, y, 0],
             });
         }
         let mut objects = vec![Placement {
+            transform: Default::default(),
             asset: 0,
             at: [-4, 0, 4],
             dynamic: true,
@@ -207,6 +293,7 @@ impl Scene {
         for x in -4..4 {
             for z in -3..3 {
                 objects.push(Placement {
+                    transform: Default::default(),
                     asset: 2,
                     at: [16 * x, -2, 16 * z],
                     dynamic: false,
@@ -221,6 +308,7 @@ impl Scene {
             (22, -7, 3, Join::Chunk),
         ] {
             objects.push(Placement {
+                transform: Default::default(),
                 asset,
                 at: [x, 0, z],
                 dynamic: false,

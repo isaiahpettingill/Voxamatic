@@ -27,6 +27,15 @@ pub fn ticks() -> i32 {
 pub fn asset(id: i32) -> i32 {
     unsafe { vox(3, id, 0, 0, 0, 0) - 1 }
 }
+pub fn face(id: i32, direction: i32) -> i32 {
+    unsafe { vox(21, id, direction, 0, 0, 0) }
+}
+pub fn turn(id: i32, quarters: i32, axis: i32) -> i32 {
+    unsafe { vox(22, id, axis, quarters, 0, 0) }
+}
+pub fn flip(id: i32, axis: i32) -> i32 {
+    unsafe { vox(23, id, axis, 0, 0, 0) }
+}
 pub fn pos(id: i32, axis: i32) -> i32 {
     unsafe { vox(4, id, axis, 0, 0, 0) }
 }
@@ -94,6 +103,9 @@ pub enum Write {
     Teleport = 14,
     SetAsset = 15,
     Follow = 17,
+    Face = 21,
+    Turn = 22,
+    Flip = 23,
 }
 /// Queue a write without waiting for its result. Arguments follow the synchronous ABI.
 pub fn queue(priority: Priority, op: Write, [a, b, c, d, e]: [i32; 5]) -> bool {

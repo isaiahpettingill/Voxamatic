@@ -11,6 +11,7 @@ fn block(n: i32, join: Join) -> Scene {
     Scene {
         assets: vec![a],
         objects: vec![Placement {
+            transform: Default::default(),
             asset: 0,
             at: [0; 3],
             dynamic: false,
@@ -57,6 +58,7 @@ fn placement_is_independent_of_display() {
     let mut scene = block(8, Join::Solid);
     scene.objects[0].at = [-2000, 0, 3000];
     scene.objects.push(Placement {
+        transform: Default::default(),
         asset: 0,
         at: [-2000, 16, 3000],
         dynamic: true,
@@ -91,6 +93,7 @@ fn links_are_live_and_acyclic() {
     s.assets[3].parts[0].at = [9, 0, 0];
     assert!(s.compile().is_err());
     s.assets[3].parts[0] = Part {
+        transform: Default::default(),
         asset: 3,
         at: [0; 3],
     };
@@ -273,8 +276,8 @@ fn input_and_priority_batches_precede_physics() {
 }
 
 #[test]
-fn orchard_growth_boost_pause_and_retry() {
-    let scene = Scene::orchard();
+fn snake_growth_boost_pause_and_retry() {
+    let scene = Scene::snake();
     let mut g = Game::new(&scene, include_bytes!("../examples/starter.wasm")).unwrap();
     let head = |game: &Game| game.world().position(&game.world().entities[&1]);
     let hud = |game: &Game| game.hud().iter().map(|g| g.ch).collect::<String>();
@@ -305,12 +308,8 @@ fn orchard_growth_boost_pause_and_retry() {
 }
 
 #[test]
-fn orchard_buffers_corners_and_ignores_reversals() {
-    let mut g = Game::new(
-        &Scene::orchard(),
-        include_bytes!("../examples/starter.wasm"),
-    )
-    .unwrap();
+fn snake_buffers_corners_and_ignores_reversals() {
+    let mut g = Game::new(&Scene::snake(), include_bytes!("../examples/starter.wasm")).unwrap();
     g.step(8, 0).unwrap();
     for key in [2, 1, 2] {
         g.frame(key, key, 0., None).unwrap();
@@ -328,8 +327,102 @@ fn source_save_does_not_overwrite_external_edits() {
     let dir = tempfile::tempdir().unwrap();
     let p = Project::create(dir.path(), "assemblyscript").unwrap();
     let text = p.source_text().unwrap();
-    assert!(text.contains("Orchard Rush"));
+    assert!(text.contains("Snake"));
     p.write_source(&text, "// changed").unwrap();
     assert!(p.write_source(&text, "// stale").is_err());
     assert_eq!(p.source_text().unwrap(), "// changed");
+}
+
+#[test]
+fn cube_symmetries_preserve_grid_and_center() {
+    let mut variants = std::collections::HashSet::new();
+    let mut pending = vec![Transform::default()];
+    while let Some(t) = pending.pop() {
+        if !variants.insert(t) {
+            continue;
+        }
+        for axis in 0..3 {
+            assert_eq!(t.turn(axis, 4), t);
+            assert_eq!(t.flip(axis).flip(axis), t);
+            pending.push(t.turn(axis, 1));
+            pending.push(t.flip(axis));
+        }
+        for n in SIZES {
+            let p = [0, n - 1, n / 2];
+            assert!(inside(t.apply(p, n), n));
+            assert_eq!(t.inverse().apply(t.apply(p, n), n), p);
+        }
+    }
+    assert_eq!(variants.len(), 48);
+    assert!(serde_json::from_str::<Transform>("[1,-1,3]").is_err());
+    assert!(serde_json::from_str::<Transform>("[-128,2,3]").is_err());
+    let legacy: Part = serde_json::from_str(r#"{"asset":0,"at":[0,0,0]}"#).unwrap();
+    assert!(legacy.transform.identity());
+}
+
+#[test]
+fn nested_turns_and_flips_survive_save_and_damage() {
+    let mut scene = block(8, Join::Slice);
+    scene.assets[0].paint = vec![
+        ([0, 0, 1], PALETTE[3]),
+        ([1, 0, 1], PALETTE[4]),
+        ([0, 2, 1], PALETTE[5]),
+    ];
+    let mut pair = Asset::new("Composite", 16, false);
+    pair.parts.push(Part {
+        asset: 0,
+        at: [8, 0, 0],
+        transform: Transform::default().flip(0),
+    });
+    scene.assets.push(pair);
+    scene.objects[0].asset = 1;
+    scene.objects[0].transform = Transform::default().turn(2, 1);
+    let scene: Scene = serde_json::from_slice(&serde_json::to_vec(&scene).unwrap()).unwrap();
+    let mut w = World::new(&scene).unwrap();
+    assert_eq!(w.entities[&1].cells[&[15, 15, 1]], PALETTE[3]);
+    assert_eq!(w.strike(1, [15, 15, 1], 0), 1);
+    assert_eq!(w.entities[&1].cells.len(), 1);
+    assert!(w.set_transform(1, Transform::default()));
+    assert_eq!(w.entities[&1].cells[&[15, 2, 1]], PALETTE[5]);
+    assert_eq!(w.entities[&1].cells.len(), 1);
+    assert_eq!(w.entities[&2].cells.len(), 2);
+}
+
+#[test]
+fn snake_uses_one_head_in_four_directions() {
+    let scene = Scene::snake();
+    assert_eq!(scene.assets.len(), 8);
+    let base = scene.compile().unwrap();
+    for (i, key) in [8, 4, 2, 1].into_iter().enumerate() {
+        let mut game = Game::new(&scene, include_bytes!("../examples/starter.wasm")).unwrap();
+        game.step(key, key).unwrap();
+        let head = &game.world().entities[&1];
+        assert_eq!(head.asset, 0);
+        assert_eq!(head.transform, Transform::default().turn(1, i as i32));
+        assert_eq!(head.cells, head.transform.orient(&base[0], 8));
+        assert_eq!(game.view().unwrap()[0], 45f32.to_radians());
+    }
+}
+
+#[test]
+fn mirrored_collider_supports_body_on_new_side() {
+    let mut s = block(8, Join::Solid);
+    s.assets[0].paint.retain(|(p, _)| p[0] < 3 && p[1] == 0);
+    let mut drop = Asset::new("Drop", 8, false);
+    drop.paint.push(([0, 0, 0], PALETTE[1]));
+    s.assets.push(drop);
+    s.objects.push(Placement {
+        asset: 1,
+        at: [6, 4, 4],
+        dynamic: true,
+        join: Join::Solid,
+        transform: Default::default(),
+    });
+    let mut w = World::new(&s).unwrap();
+    assert!(w.set_transform(1, Transform::default().flip(0)));
+    for _ in 0..60 {
+        w.step();
+    }
+    assert!(w.contact(1, 2));
+    assert!((w.position(&w.entities[&2])[1] - 1.).abs() < 0.1);
 }

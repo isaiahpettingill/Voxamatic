@@ -183,7 +183,7 @@ fn main() -> anyhow::Result<()> {
             println!("{}", p.pack(&p.scene()?)?.display());
             return Ok(());
         }
-        Some("--smoke") => Studio::from_scene(Scene::orchard())?,
+        Some("--smoke") => Studio::from_scene(Scene::snake())?,
         Some(f) if f.ends_with(".vxgame") => {
             let mut s = Studio::cartridge(Cartridge::open(f.as_ref())?)?;
             s.set_export_path(PathBuf::from(f).with_extension("edited.vxgame"));
@@ -203,7 +203,7 @@ fn main() -> anyhow::Result<()> {
                 let home = std::env::var_os("USERPROFILE")
                     .or_else(|| std::env::var_os("HOME"))
                     .ok_or_else(|| anyhow::anyhow!("Missing home directory"))?;
-                let root = PathBuf::from(home).join("Voxamatic").join("Orchard Rush");
+                let root = PathBuf::from(home).join("Voxamatic").join("Snake");
                 if !root.exists() {
                     Project::create(&root, "assemblyscript")?;
                 }

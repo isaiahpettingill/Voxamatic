@@ -18,13 +18,15 @@ with sync_playwright() as pw:
         page.locator("canvas").focus()
         page.keyboard.press("F8", delay=50)
         page.wait_for_selector('canvas[data-playing="true"]', timeout=15000)
+        page.wait_for_timeout(300)
+        page.screenshot(path="target/snake.png")
         page.keyboard.down("d")
         page.wait_for_function("Number(document.querySelector('canvas').dataset.tick) > 18")
         page.keyboard.up("d")
-        for _ in range(3):
+        for key in ["w", "a", "s"]:
             tick = int(page.locator("canvas").get_attribute("data-tick"))
-            page.keyboard.press("k", delay=40)
-            page.wait_for_function("t => Number(document.querySelector('canvas').dataset.tick) >= t+3", arg=tick, timeout=10000)
+            page.keyboard.press(key, delay=40)
+            page.wait_for_function("t => Number(document.querySelector('canvas').dataset.tick) >= t+14", arg=tick, timeout=10000)
             assert page.locator("canvas").get_attribute("data-playing") == "true"
         page.keyboard.press("Escape")
         page.wait_for_selector('canvas[data-playing="false"]', timeout=15000)
