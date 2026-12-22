@@ -105,6 +105,7 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(false) => {
                 self.studio.keys = 0;
                 self.studio.edges = 0;
+                self.studio.send_input();
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(k) = event.physical_key {
@@ -116,6 +117,9 @@ impl ApplicationHandler for App {
                         self.studio.keys |= mask(k)
                     } else {
                         self.studio.keys &= !mask(k)
+                    }
+                    if mask(k) != 0 && !event.repeat {
+                        self.studio.send_input();
                     }
                 }
             }
@@ -183,7 +187,7 @@ fn main() -> anyhow::Result<()> {
             println!("{}", p.pack(&p.scene()?)?.display());
             return Ok(());
         }
-        Some("--smoke") => Studio::from_scene(Scene::orchard())?,
+        Some("--smoke") => Studio::from_scene(Scene::snake())?,
         Some(f) if f.ends_with(".vxgame") => {
             let mut s = Studio::cartridge(Cartridge::open(f.as_ref())?)?;
             s.set_export_path(PathBuf::from(f).with_extension("edited.vxgame"));
@@ -203,7 +207,7 @@ fn main() -> anyhow::Result<()> {
                 let home = std::env::var_os("USERPROFILE")
                     .or_else(|| std::env::var_os("HOME"))
                     .ok_or_else(|| anyhow::anyhow!("Missing home directory"))?;
-                let root = PathBuf::from(home).join("Voxamatic").join("Orchard Rush");
+                let root = PathBuf::from(home).join("Voxamatic").join("Snake");
                 if !root.exists() {
                     Project::create(&root, "assemblyscript")?;
                 }

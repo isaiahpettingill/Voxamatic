@@ -50,7 +50,13 @@ pub fn preview(scene: &Scene) -> Result<Vec<u8>> {
         ..Default::default()
     });
     for (i, o) in scene.objects.iter().enumerate() {
-        frame.draw(&assets[o.asset], o.at.map(|v| v as f32), i + 1, false);
+        frame.draw(
+            &o.transform
+                .orient(&assets[o.asset], scene.assets[o.asset].size),
+            o.at.map(|v| v as f32),
+            i + 1,
+            false,
+        );
     }
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, W as u32, H as u32);

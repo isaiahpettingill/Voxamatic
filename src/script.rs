@@ -17,6 +17,7 @@ enum Task {
     Input,
     Update,
 }
+#[derive(Clone)]
 pub struct Glyph {
     pub x: i32,
     pub y: i32,
@@ -24,7 +25,10 @@ pub struct Glyph {
     pub rgb: [u8; 3],
 }
 struct State {
+    synth: crate::audio::Synth,
     hud: Vec<Glyph>,
+    pending_hud: Vec<Glyph>,
+    pending_fx: Vec<crate::effects::Voxel>,
     view: Option<[f32; 3]>,
     world: World,
     limits: StoreLimits,
@@ -41,7 +45,7 @@ impl State {
         // retain the original synchronous ABI and return values.
         if (0x100..0x400).contains(&op) {
             let kind = op & 255;
-            if !matches!(kind, 5..=9 | 14 | 15 | 17) {
+            if !matches!(kind, 5..=9 | 14 | 15 | 17 | 21..=25 | 28) {
                 return 0;
             }
             self.queues[(op as usize >> 8) - 1].push_back([kind, a, b, c, d, e]);
@@ -57,6 +61,7 @@ impl State {
             }
             return 1;
         }
+        let rgb = |n: i32| [(n >> 16) as u8, (n >> 8) as u8, n as u8];
         let w = &mut self.world;
         match op {
             0 => self.held,
@@ -66,15 +71,14 @@ impl State {
             4 => w
                 .entities
                 .get(&a)
-                .and_then(|x| w.position(x).get(b as usize).copied())
-                .unwrap_or_default()
-                .round() as i32,
+                .and_then(|x| x.at.get(b as usize).copied())
+                .unwrap_or_default(),
             5 => w.motion(a, [b as f32, c as f32, d as f32], e != 0) as i32,
             6 => w.spawn(a as usize, [b, c, d], e != 0, None),
             7 => w.remove(a) as i32,
             8 => w.strike(a, [b, c, d], e) as i32,
             9 => {
-                w.camera = [a as f32, b as f32, c as f32];
+                w.camera = [a as f64, b as f64, c as f64];
                 1
             }
             10 => w.contact(a, b) as i32,
@@ -94,12 +98,12 @@ impl State {
                 .map_or(0, |(&id, _)| id),
             14 => w.teleport(a, [b, c, d]) as i32,
             15 => w.set_asset(a, b as usize) as i32,
-            16 if self.hud.len() < 512 && (32..127).contains(&c) => {
-                self.hud.push(Glyph {
+            16 if (32..127).contains(&c) && (-8..640).contains(&a) && (-14..416).contains(&b) => {
+                self.pending_hud.push(Glyph {
                     x: a,
                     y: b,
                     ch: c as u8 as char,
-                    rgb: [(d >> 16) as u8, (d >> 8) as u8, d as u8],
+                    rgb: rgb(d),
                 });
                 1
             }
@@ -107,13 +111,13 @@ impl State {
                 let Some(body) = w.entities.get(&a) else {
                     return 0;
                 };
-                let p = w.position(body);
-                let vel = w.velocity(a).unwrap();
-                let lead = e.clamp(0, 500) as f32 / 1000.;
+                let p = body.at.map(f64::from);
+                let vel = w.velocity(a).unwrap().map(f64::from);
+                let lead = e.clamp(0, 500) as f64 / 1000.;
                 w.camera = [
-                    p[0] + b as f32 + lead * vel[0],
-                    p[1] + c as f32,
-                    p[2] + d as f32 + lead * vel[2],
+                    p[0] + b as f64 + lead * vel[0],
+                    p[1] + c as f64,
+                    p[2] + d as f64 + lead * vel[2],
                 ];
                 1
             }
@@ -122,17 +126,31 @@ impl State {
                     return 0;
                 };
                 let p = w.position(origin);
-                let radius = b.clamp(0, 4096) as f32;
+                let radius = b.clamp(0, 4096) as f64;
                 w.entities
                     .iter()
                     .filter(|(&id, body)| id != a && body.join != crate::model::Join::Solid)
                     .filter_map(|(&id, body)| {
                         let q = w.position(body);
-                        let d2 = (0..3).map(|i| (p[i] - q[i]).powi(2)).sum::<f32>();
+                        let d2 = (0..3)
+                            .map(|i| (p[i] as f64 - q[i] as f64).powi(2))
+                            .sum::<f64>();
                         (d2 <= radius * radius).then_some((id, d2))
                     })
                     .min_by(|x, y| x.1.total_cmp(&y.1))
                     .map_or(0, |x| x.0)
+            }
+            21..=23 => {
+                let Some(body) = w.entities.get(&a) else {
+                    return 0;
+                };
+                let t = match op {
+                    21 => crate::model::Transform::default().turn(1, b),
+                    22 if (0..3).contains(&b) => body.transform.turn(b as usize, c),
+                    23 if (0..3).contains(&b) => body.transform.flip(b as usize),
+                    _ => return 0,
+                };
+                w.set_transform(a, t) as i32
             }
             20 => {
                 self.view = Some([
@@ -140,6 +158,76 @@ impl State {
                     (b.clamp(7, 89) as f32).to_radians(),
                     c.clamp(100, 1200) as f32 / 100.,
                 ]);
+                1
+            }
+            24 => {
+                self.pending_fx.push(crate::effects::Voxel {
+                    at: [a, b, c],
+                    color: rgb(d),
+                });
+                1
+            }
+            25 => w.shoot(a, [b, c, d], rgb(e)),
+            26 => w.effects.hits.get(&a).map_or(0, |h| h.target),
+            27 => w
+                .effects
+                .hits
+                .get(&a)
+                .and_then(|h| h.local.get(b as usize))
+                .copied()
+                .unwrap_or(-1),
+            29 => w.effects.trajectory(a, b, c) as i32,
+            30 => w.animate(a, b) as i32,
+            31 => self.synth.note(a, b, c, d, e),
+            33 => self.synth.sample(a, b, c),
+            34 => self.synth.configure(a, b, c, d, e),
+            35 => {
+                if a >= 0
+                    && self
+                        .synth
+                        .1
+                        .score
+                        .read()
+                        .unwrap()
+                        .as_ref()
+                        .is_none_or(|s| a as usize >= s.songs.len())
+                {
+                    return 0;
+                }
+                self.synth.1.play(a, b != 0);
+                1
+            }
+            36 => {
+                let bank = self.synth.1.score.read().unwrap();
+                let Some(p) = bank.as_ref().and_then(|s| s.patches.get(a as usize)) else {
+                    return 0;
+                };
+                crate::tracker::Note {
+                    patch: a as usize,
+                    key: b.clamp(0, 127) as u8,
+                    ticks: d.clamp(1, 255) as u8,
+                    level: e.clamp(0, 15) as u8,
+                }
+                .trigger(&self.synth, p, c)
+            }
+            32 => {
+                w.debris_lifetime = a.max(0) as u32;
+                1
+            }
+            28 => {
+                let Some(ch) = char::from_u32(d as u32) else {
+                    return 0;
+                };
+                for (row, bits) in crate::font::rows(ch).into_iter().enumerate() {
+                    for col in 0..5 {
+                        if bits & (16 >> col) != 0 {
+                            self.pending_fx.push(crate::effects::Voxel {
+                                at: [a.saturating_add(col), b.saturating_add(6 - row as i32), c],
+                                color: rgb(e),
+                            });
+                        }
+                    }
+                }
                 1
             }
             _ => 0,
@@ -153,6 +241,7 @@ pub struct Game {
     paused: Option<(Task, TypedResumableInvocation<()>)>,
     pending_input: bool,
     physics_pending: bool,
+    last_solve: Duration,
     keys: i32,
     input_edges: i32,
     tick_edges: i32,
@@ -189,8 +278,11 @@ impl Game {
         let mut store = Store::new(
             &engine,
             State {
+                synth: Default::default(),
                 world: World::new(scene)?,
                 hud: vec![],
+                pending_hud: vec![],
+                pending_fx: vec![],
                 view: None,
                 limits,
                 held: 0,
@@ -201,6 +293,7 @@ impl Game {
                 queues: Default::default(),
             },
         );
+        store.data().synth.1.publish(&scene.score);
         store.limiter(|s| &mut s.limits);
         store.set_fuel(WATCHDOG)?;
         let instance = linker.instantiate(&mut store, &module)?.start(&mut store)?;
@@ -220,6 +313,7 @@ impl Game {
             paused: None,
             pending_input: false,
             physics_pending: false,
+            last_solve: Duration::ZERO,
             keys: 0,
             input_edges: 0,
             tick_edges: 0,
@@ -230,6 +324,9 @@ impl Game {
             game.invoke(Task::Init, init, 0)?;
         }
         Ok(game)
+    }
+    pub(crate) fn synth(&self) -> crate::audio::Synth {
+        self.store.data().synth.clone()
     }
     pub fn view(&self) -> Option<[f32; 3]> {
         self.store.data().view
@@ -263,6 +360,9 @@ impl Game {
         self.input_edges |= pressed;
         self.tick_edges |= pressed;
         self.ticks += ticks;
+        let carried_solve = self.physics_pending;
+        let mut worked = false;
+        let mut background_due = false;
         loop {
             // Never re-enter a paused guest. Resume with the value already computed,
             // so even non-idempotent calls such as spawn run exactly once.
@@ -288,20 +388,43 @@ impl Game {
             } else if !self.store.data().queues[1].is_empty() {
                 self.batch(1);
             } else if self.physics_pending {
-                self.store.data_mut().world.step();
+                // Rapier is not resumable. If the previous solve would not fit,
+                // give this step a fresh slice. Always allow a first operation.
+                if worked
+                    && !carried_solve
+                    && deadline.is_some_and(|d| {
+                        d.saturating_duration_since(Instant::now()) < self.last_solve
+                    })
+                {
+                    break;
+                }
+                let started = Instant::now();
+                // Publish complete buffers after deferred writes. A paused guest
+                // must not expose half a label or drop effects from input().
+                let state = self.store.data_mut();
+                std::mem::swap(&mut state.hud, &mut state.pending_hud);
+                std::mem::swap(&mut state.world.effects.voxels, &mut state.pending_fx);
+                state.pending_hud.clear();
+                state.pending_fx.clear();
+                state.world.step_until(deadline);
+                self.last_solve = started.elapsed();
+                background_due = true;
                 self.physics_pending = false;
                 self.ticks -= 1.;
-            } else if !(self.store.data().queues[2].is_empty()
-                || self.ticks >= 1. && self.tick_edges != 0 && self.input.is_none())
+            } else if !self.store.data().queues[2].is_empty()
+                && (self.ticks < 1. || background_due && self.tick_edges == 0)
             {
+                // Share catch-up time with background work. Never drain an
+                // entire backlog ahead of a newly due update.
+                background_due = false;
                 self.batch(2);
             } else if self.ticks >= 1. {
-                self.store.data_mut().hud.clear();
                 let edges = std::mem::take(&mut self.tick_edges);
                 self.invoke(Task::Update, self.update, edges)?;
             } else {
                 break;
             }
+            worked = true;
             if self.paused.is_some() || expired(deadline) {
                 break;
             }
@@ -329,9 +452,17 @@ impl Game {
     }
     fn batch(&mut self, lane: usize) {
         let s = self.store.data_mut();
+        let until = if lane == 2 && self.ticks >= 1. {
+            s.deadline.map(|d| {
+                let now = Instant::now();
+                now + d.saturating_duration_since(now) / 4
+            })
+        } else {
+            s.deadline
+        };
         while let Some([op, a, b, c, d, e]) = s.queues[lane].pop_front() {
             s.call(op, a, b, c, d, e);
-            if expired(s.deadline) {
+            if expired(until) {
                 break;
             }
         }

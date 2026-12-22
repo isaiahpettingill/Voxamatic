@@ -2,21 +2,15 @@
 use crate::model::{Asset, Join, Placement, Scene, PALETTE};
 
 impl Scene {
-    pub fn orchard() -> Self {
+    pub fn snake() -> Self {
         let mut assets = vec![];
-        for heading in ["East", "South", "West", "North", "Coil"] {
+        for heading in ["Head", "Coil"] {
             let mut a = Asset::new(heading, 8, false);
             for x in 0..8 {
                 for z in 0..8 {
                     if (x == 0 || x == 7) && (z == 0 || z == 7) {
                         continue;
                     }
-                    let (u, v) = match heading {
-                        "South" => (z, x),
-                        "West" => (7 - x, z),
-                        "North" => (7 - z, x),
-                        _ => (x, z),
-                    };
                     for y in 0..=if heading == "Coil" { 4 } else { 5 } {
                         let col = if y == 0 {
                             [30, 125, 97]
@@ -26,7 +20,7 @@ impl Scene {
                             } else {
                                 [83, 196, 110]
                             }
-                        } else if y == 5 && u >= 6 && (v == 2 || v == 5) {
+                        } else if y == 5 && x >= 6 && (z == 2 || z == 5) {
                             PALETTE[0]
                         } else {
                             [177, 235, 85]
@@ -34,13 +28,13 @@ impl Scene {
                         a.paint.push(([x, y, z], col));
                     }
                     if heading != "Coil"
-                        && (4..=6).contains(&u)
-                        && (1..=6).contains(&v)
-                        && v != 3
-                        && v != 4
+                        && (4..=6).contains(&x)
+                        && (1..=6).contains(&z)
+                        && z != 3
+                        && z != 4
                     {
                         a.paint
-                            .push(([x, 6, z], if u == 6 { PALETTE[0] } else { PALETTE[3] }));
+                            .push(([x, 6, z], if x == 6 { PALETTE[0] } else { PALETTE[3] }));
                     }
                 }
             }
@@ -78,13 +72,6 @@ impl Scene {
             }
             assets.push(a);
         }
-        let mut spark = Asset::new("Pollen", 8, false);
-        for x in 0..2 {
-            for z in 0..2 {
-                spark.paint.push(([x, 0, z], PALETTE[6]));
-            }
-        }
-        assets.push(spark);
         for (name, col) in [
             ("Lagoon", [43, 83, 107]),
             ("Reef", [51, 98, 120]),
@@ -104,15 +91,10 @@ impl Scene {
             }
             assets.push(tile);
         }
-        let mut side = assets[10].clone();
-        side.name = "Side".into();
-        for (p, _) in &mut side.paint {
-            p.swap(0, 2);
-        }
-        assets.push(side);
         let mut objects = vec![];
-        let mut put = |asset, x, y, z| {
+        let mut put = |asset, x, y, z, yaw| {
             objects.push(Placement {
+                transform: crate::model::Transform::default().turn(1, yaw),
                 asset,
                 at: [x, y, z],
                 dynamic: false,
@@ -120,28 +102,29 @@ impl Scene {
             })
         };
         for i in 0..4 {
-            put(if i == 0 { 0 } else { 4 }, -24 - 8 * i, 0, 0);
+            put(if i == 0 { 0 } else { 1 }, -24 - 8 * i, 0, 0, 0);
         }
-        put(5, 8, 0, 0);
+        put(2, 8, 0, 0, 0);
         for x in -8i32..8 {
             for z in -5..5 {
-                put(8 + (x + z).rem_euclid(2) as usize, x * 8, -3, z * 8);
+                put(4 + (x + z).rem_euclid(2) as usize, x * 8, -3, z * 8, 0);
             }
             for z in [-42, 40] {
-                put(10, x * 8, -2, z);
+                put(6, x * 8, -2, z, 0);
             }
         }
         for z in -5..5 {
             for x in [-66, 64] {
-                put(11, x, -2, z * 8);
+                put(6, x, -2, z * 8, -1);
             }
         }
         Self {
+            score: crate::tracker::Score::snake(),
             assets,
             objects,
             camera: [0, 1, 0],
             meta: crate::cartridge::Metadata {
-                title: "Orchard Rush".into(),
+                title: "Snake".into(),
                 ..Default::default()
             },
         }

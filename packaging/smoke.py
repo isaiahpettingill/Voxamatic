@@ -1,5 +1,6 @@
 """Run in CI with the locally built Pages directory served on loopback."""
 from threading import Thread
+from pathlib import Path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from functools import partial
 from playwright.sync_api import sync_playwright
@@ -9,6 +10,17 @@ Thread(target=server.serve_forever, daemon=True).start()
 with sync_playwright() as pw:
     browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
     page = browser.new_page(viewport={"width": 1280, "height": 800})
+    # Headless Chromium mutes speakers. Check the actual Web Audio samples.
+    page.add_init_script("""
+        window.hasSound = false;
+        const start = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function(...args) {
+            if (!window.hasSound && this.buffer) {
+                window.hasSound = this.buffer.getChannelData(0).some(v => Math.abs(v) > 0.001);
+            }
+            return start.apply(this, args);
+        };
+    """)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda msg: print(msg.type, msg.text[:800]))
@@ -18,18 +30,34 @@ with sync_playwright() as pw:
         page.locator("canvas").focus()
         page.keyboard.press("F8", delay=50)
         page.wait_for_selector('canvas[data-playing="true"]', timeout=15000)
+        page.wait_for_timeout(300)
+        page.screenshot(path="target/snake.png")
         page.keyboard.down("d")
         page.wait_for_function("Number(document.querySelector('canvas').dataset.tick) > 18")
         page.keyboard.up("d")
-        for _ in range(3):
+        page.wait_for_function("window.hasSound", timeout=5000)
+        for key in ["w", "a", "s"]:
             tick = int(page.locator("canvas").get_attribute("data-tick"))
-            page.keyboard.press("k", delay=40)
-            page.wait_for_function("t => Number(document.querySelector('canvas').dataset.tick) >= t+3", arg=tick, timeout=10000)
+            page.keyboard.press(key, delay=40)
+            page.wait_for_function("t => Number(document.querySelector('canvas').dataset.tick) >= t+14", arg=tick, timeout=10000)
             assert page.locator("canvas").get_attribute("data-playing") == "true"
         page.keyboard.press("Escape")
         page.wait_for_selector('canvas[data-playing="false"]', timeout=15000)
         page.wait_for_timeout(400)
         page.screenshot(path="target/studio.png")
+        page.mouse.click(420,24)
+        page.wait_for_timeout(400)
+        page.screenshot(path="target/tracker.png")
+        page.evaluate("window.hasSound = false")
+        page.keyboard.press("Space", delay=60)
+        page.wait_for_function("window.hasSound", timeout=5000)
+        page.keyboard.press("Space", delay=60)
+        page.keyboard.press("z", delay=60)
+        page.wait_for_selector('canvas[data-dirty="true"]', timeout=5000)
+        page.keyboard.press("Control+z", delay=60)
+        page.wait_for_selector('canvas[data-dirty="false"]', timeout=5000)
+        page.mouse.click(196,24)
+        page.wait_for_timeout(350)
         page.mouse.dblclick(64,140)
         page.wait_for_timeout(500)
         page.screenshot(path="target/voxels.png")
@@ -62,6 +90,14 @@ with sync_playwright() as pw:
         page.wait_for_function("Number(document.querySelector('canvas').dataset.tick) > 3")
         page.keyboard.press("Escape")
         page.wait_for_selector('canvas[data-playing="false"]')
+        load_ts(Path("examples/target.ts").read_text())
+        page.wait_for_selector('canvas[data-playing="true"][data-build="ok"]',timeout=30000)
+        page.evaluate("window.hasSound = false")
+        page.keyboard.press("k", delay=50)
+        tick = int(page.locator("canvas").get_attribute("data-tick"))
+        page.wait_for_function("t => Number(document.querySelector('canvas').dataset.tick) >= t+26", arg=tick)
+        page.screenshot(path="target/impact.png")
+        page.wait_for_function("window.hasSound", timeout=5000)
         assert not errors, errors
     finally:
         if not page.is_closed():
