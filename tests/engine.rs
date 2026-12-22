@@ -69,16 +69,16 @@ fn placement_is_independent_of_display() {
         w.step();
     }
     assert!(w.contact(1, 2));
-    assert!((w.position(&w.entities[&2])[1] - 8.).abs() < 0.1);
+    assert_eq!(w.position(&w.entities[&2])[1], 8);
     let mut f = Frame::new(View::default());
     let e = &w.entities[&2];
-    f.draw(&e.cells, w.position(e), 2, false);
+    f.draw(&e.cells, w.position(e).map(|x| x as f32), 2, false);
     assert!(!f.ids.contains(&2));
     let mut f = Frame::new(View {
-        center: w.position(e),
+        center: w.position(e).map(|x| x as f32),
         ..Default::default()
     });
-    f.draw(&e.cells, w.position(e), 2, false);
+    f.draw(&e.cells, w.position(e).map(|x| x as f32), 2, false);
     assert!(f.ids.contains(&2));
 }
 #[test]
@@ -116,7 +116,7 @@ fn c_demo_walk_break_jump_and_spawn() {
     }
     let w = g.world();
     let x = w.position(&w.entities[&1])[0];
-    assert!(x > 1., "x={x}");
+    assert!(x > 1, "x={x}");
     g.step(64, 0).unwrap();
     assert_eq!(g.world().entities.len(), 60);
     g.step(512, 0).unwrap();
@@ -161,15 +161,21 @@ fn cartridge_round_trip() {
     assert!(Cartridge::pack(&scene, code, b"invalid").is_err());
 }
 #[test]
-fn smooth_and_snap() {
+fn smooth_grid_motion_and_teleport() {
     let mut scene = block(8, Join::Solid);
     scene.objects[0].dynamic = true;
     let mut w = World::new(&scene).unwrap();
     w.motion(1, [24., 0., 0.], false);
-    w.step();
-    let e = &w.entities[&1];
-    assert!((w.visible_position(e, 0.5, false)[0] - 0.2).abs() < 0.001);
-    assert_eq!(w.visible_position(e, 0.5, true)[0], 0.);
+    for tick in 1..=60 {
+        w.step();
+        let e = &w.entities[&1];
+        assert_eq!(e.at[0], (tick * 24 + 30) / 60);
+        for alpha in [0., 0.25, 0.5, 0.75, 1.] {
+            assert!(w.visible_position(e, alpha)[0] <= e.at[0]);
+        }
+    }
+    assert!(w.teleport(1, [-125, 4, 5]));
+    assert_eq!(w.visible_position(&w.entities[&1], 0.25), [-125, 4, 5]);
 }
 
 #[test]
@@ -284,17 +290,18 @@ fn snake_growth_boost_pause_and_retry() {
     g.step(0, 0).unwrap();
     assert!(hud(&g).contains("WASD"));
     // Four boosted moves pick up the cherry and double its value.
-    for _ in 0..19 {
+    for _ in 0..24 {
         g.step(8 | 512, 0).unwrap();
     }
-    assert_eq!(head(&g), [8., 0., 0.]);
-    assert_eq!(g.world().entities.len(), scene.objects.len() + 5);
+    assert_eq!(head(&g), [8, 0, 0]);
+    assert_eq!(g.world().entities.len(), scene.objects.len() + 1);
+    assert_eq!(g.world().effects.voxels.len(), 12);
     assert!(hud(&g).contains("SCORE20BEST20"));
     g.step(1024, 0).unwrap();
     for _ in 0..30 {
         g.step(0, 0).unwrap();
     }
-    assert_eq!(head(&g), [8., 0., 0.]);
+    assert_eq!(head(&g), [8, 0, 0]);
     assert!(hud(&g).contains("PAUSED"));
     g.step(1024, 0).unwrap();
     for _ in 0..105 {
@@ -304,7 +311,7 @@ fn snake_growth_boost_pause_and_retry() {
     g.step(512, 0).unwrap();
     assert!(hud(&g).contains("SCORE0BEST20"));
     assert_eq!(g.world().entities.len(), scene.objects.len());
-    assert_eq!(head(&g), [-24., 0., 0.]);
+    assert_eq!(head(&g), [-24, 0, 0]);
 }
 
 #[test]
@@ -314,10 +321,10 @@ fn snake_buffers_corners_and_ignores_reversals() {
     for key in [2, 1, 2] {
         g.frame(key, key, 0., None).unwrap();
     }
-    for _ in 0..28 {
+    for _ in 0..41 {
         g.step(0, 0).unwrap();
     }
-    assert_eq!(g.world().position(&g.world().entities[&1]), [-24., 0., -8.]);
+    assert_eq!(g.world().position(&g.world().entities[&1]), [-24, 0, -8]);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -391,7 +398,7 @@ fn nested_turns_and_flips_survive_save_and_damage() {
 #[test]
 fn snake_uses_one_head_in_four_directions() {
     let scene = Scene::snake();
-    assert_eq!(scene.assets.len(), 8);
+    assert_eq!(scene.assets.len(), 7);
     let base = scene.compile().unwrap();
     for (i, key) in [8, 4, 2, 1].into_iter().enumerate() {
         let mut game = Game::new(&scene, include_bytes!("../examples/starter.wasm")).unwrap();
@@ -424,5 +431,81 @@ fn mirrored_collider_supports_body_on_new_side() {
         w.step();
     }
     assert!(w.contact(1, 2));
-    assert!((w.position(&w.entities[&2])[1] - 1.).abs() < 0.1);
+    assert_eq!(w.position(&w.entities[&2])[1], 1);
+}
+
+#[test]
+fn projectile_sweeps_holes_and_nearest_target() {
+    let mut scene = block(8, Join::Solid);
+    // A shot starts at [4,4,4], passes through a hole and crosses two
+    // occupied cells in one tick. The nearer target has the larger ID.
+    let mut wall = Asset::new("Wall", 8, false);
+    wall.paint.push(([0, 0, 0], PALETTE[2]));
+    scene.assets.push(wall);
+    for at in [[6, 4, 5], [11, 4, 4], [8, 4, 4]] {
+        scene.objects.push(Placement {
+            at,
+            asset: 1,
+            ..scene.objects[0].clone()
+        });
+    }
+    let mut world = World::new(&scene).unwrap();
+    let id = world.shoot(1, [480, 0, 0], PALETTE[3]);
+    assert_eq!(world.effects.visible(1.).next().unwrap().at, [4; 3]);
+    world.step();
+    let impact = &world.effects.hits[&id];
+    assert_eq!(impact.target, 4);
+    assert_eq!(impact.local, [0; 3]);
+    assert_eq!(world.effects.visible(1.).count(), 0);
+    world.step();
+    assert!(world.effects.hits.is_empty());
+}
+
+#[test]
+fn projectile_tracks_fractional_travel_and_expires() {
+    let mut w = World::new(&block(8, Join::Solid)).unwrap();
+    w.shoot(1, [-17, 0, 0], [1, 2, 3]);
+    for _ in 0..60 {
+        w.step();
+    }
+    let shot = w.effects.visible(1.).next().unwrap();
+    assert_eq!(shot.at, [-13, 4, 4]);
+    assert_eq!(shot.color, [1, 2, 3]);
+    for _ in 60..180 {
+        w.step();
+    }
+    assert_eq!(w.effects.visible(1.).count(), 0);
+}
+
+#[test]
+fn effect_and_world_text_live_for_one_complete_tick() {
+    let wasm=wat::parse_str(r#"(module
+      (import "env" "vox" (func $v (param i32 i32 i32 i32 i32 i32)(result i32)))
+      (func (export "input")
+       (drop (call $v (i32.const 24)(i32.const -4)(i32.const 2)(i32.const 3)(i32.const 66051)(i32.const 0)))
+       (drop (call $v (i32.const 28)(i32.const 0)(i32.const 0)(i32.const 1)(i32.const 65)(i32.const 255))))
+      (func (export "update")))"#).unwrap();
+    let mut g = Game::new(&block(8, Join::Solid), &wasm).unwrap();
+    g.frame(8, 8, 0., None).unwrap();
+    g.step(8, 0).unwrap();
+    let fx = &g.world().effects.voxels;
+    assert_eq!(fx[0].at, [-4, 2, 3]);
+    assert_eq!(fx[0].color, [1, 2, 3]);
+    assert!(fx.iter().any(|v| v.at == [2, 6, 1]));
+    assert_eq!(g.world().entities.len(), 1);
+    g.step(8, 0).unwrap();
+    assert!(g.world().effects.voxels.is_empty());
+}
+
+#[test]
+fn snake_moves_through_grid_instead_of_jumping_a_tile() {
+    let mut g = Game::new(&Scene::snake(), include_bytes!("../examples/starter.wasm")).unwrap();
+    let mut x = -24;
+    for _ in 0..14 {
+        g.step(8, 0).unwrap();
+        let next = g.world().entities[&1].at[0];
+        assert!((0..=1).contains(&(next - x)));
+        x = next;
+    }
+    assert_eq!(x, -16);
 }

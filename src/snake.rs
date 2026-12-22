@@ -72,13 +72,6 @@ impl Scene {
             }
             assets.push(a);
         }
-        let mut spark = Asset::new("Pollen", 8, false);
-        for x in 0..2 {
-            for z in 0..2 {
-                spark.paint.push(([x, 0, z], PALETTE[6]));
-            }
-        }
-        assets.push(spark);
         for (name, col) in [
             ("Lagoon", [43, 83, 107]),
             ("Reef", [51, 98, 120]),
@@ -114,15 +107,15 @@ impl Scene {
         put(2, 8, 0, 0, 0);
         for x in -8i32..8 {
             for z in -5..5 {
-                put(5 + (x + z).rem_euclid(2) as usize, x * 8, -3, z * 8, 0);
+                put(4 + (x + z).rem_euclid(2) as usize, x * 8, -3, z * 8, 0);
             }
             for z in [-42, 40] {
-                put(7, x * 8, -2, z, 0);
+                put(6, x * 8, -2, z, 0);
             }
         }
         for z in -5..5 {
             for x in [-66, 64] {
-                put(7, x, -2, z * 8, -1);
+                put(6, x, -2, z * 8, -1);
             }
         }
         Self {

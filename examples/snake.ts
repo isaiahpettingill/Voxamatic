@@ -1,5 +1,5 @@
 // Snake • edit these values to change the pace.
-import { Body, body, spawn, view, text, random, held, pressed,
+import { Body, body, spawn, view, text, voxel, random, held, pressed,
          UP, LEFT, DOWN, RIGHT, R1, START, A } from "./vox";
 
 const STEP = 14, BOOST = 6, GOLD_TIME = 240;
@@ -11,7 +11,6 @@ const GREEN = 0xb9ee69, WHITE = 0xfff3de, RED = 0xff7085, GOLD = 0xffce61;
 const snake = [body(1), body(2), body(3), body(4)];
 const fruit = body(5);
 const cells = new StaticArray<i32>(CELLS);
-const sparks = new Array<Body>();
 let state = READY, dir = EAST, turn = -1, second = -1;
 let food = 89, clock = 0, phase = 0, gold = 0;
 let score = 0, best = 0, combo = 0, chain = 0;
@@ -27,7 +26,6 @@ export function init(): void {
 
 function reset(): void {
   while (snake.length > 4) snake.pop().remove();
-  while (sparks.length) sparks.pop().remove();
   state = READY;
   dir = EAST;
   turn = second = -1;
@@ -50,7 +48,7 @@ function steer(d: i32): void {
       for (let i = 0; i < 4; ++i) cells[i] = 85 + i;
     }
     dir = d;
-    clock = STEP;
+    clock = 0;
   } else if (state == RUN) {
     const last = turn < 0 ? dir : turn;
     if ((last & 1) == (d & 1)) return;
@@ -100,15 +98,17 @@ function eat(): void {
   best = max(best, score);
   origin = food;
   burst = 24;
-  while (sparks.length < 4) sparks.push(spawn(4, x(food), 7, z(food), false));
+
   if (snake.length == CELLS) {
     state = WIN;
     fruit.teleport(0, -100, 0);
   } else scatter();
 }
 
+// Move each segment along its grid edge, one or two whole voxels at a time.
+let duration = STEP;
 function advance(): void {
-  if (turn >= 0) {
+  if (clock == 0 && turn >= 0) {
     dir = turn;
     turn = second;
     second = -1;
@@ -128,25 +128,42 @@ function advance(): void {
       return;
     }
   }
-  if (next == food) snake.push(spawn(1, 0, 0, 0, false));
+  if (clock == 0) {
+    duration = held(R1) ? BOOST : max(8, STEP - (snake.length - 4) / 3);
+    snake[0].face(dir);
+  }
+  const distance = (8 * ++clock + duration / 2) / duration;
+  for (let i = 0; i < snake.length; ++i) {
+    const from = cells[i];
+    const to = i == 0 ? next : cells[i - 1];
+    snake[i].teleport(x(from) + (x(to) - x(from)) * distance / 8, 0,
+                      z(from) + (z(to) - z(from)) * distance / 8);
+  }
+  if (clock < duration) return;
+  clock = 0;
+  const tail = cells[snake.length - 1];
+  if (next == food) snake.push(spawn(1, x(tail), 0, z(tail), false));
   for (let i = snake.length - 1; i > 0; --i) cells[i] = cells[i - 1];
   cells[0] = next;
-  snake[0].face(dir);
-  for (let i = 0; i < snake.length; ++i) {
-    snake[i].teleport(x(cells[i]), 0, z(cells[i]));
-  }
   if (next == food) eat();
 }
 
 function animate(): void {
   if (++phase % 12 == 0) fruit.teleport(x(food), (phase / 12) % 2, z(food));
+  if (burst) --burst;
+}
+
+// Sparks are transient voxels, independent of the physics scene.
+function drawBurst(): void {
   if (!burst) return;
-  const r = (24 - burst) / 2;
-  for (let i = 0; i < 4; ++i) {
-    sparks[i].teleport(x(origin) + 3 + (i & 1 ? r : -r),
-      7 + r - r*r/10, z(origin) + 3 + (i & 2 ? r : -r));
+  const age = 24 - burst;
+  for (let i = 0; i < 12; ++i) {
+    const r = 2 + age * (3 + i % 3) / 6;
+    const dx = i % 3 - 1;
+    const dz = i / 3 % 3 - 1;
+    const h = 7 + age * (24 + i % 4 * 3 - age) / 16;
+    voxel(x(origin) + 4 + dx * r, h, z(origin) + 4 + dz * r, i % 2 ? GOLD : WHITE);
   }
-  if (--burst == 0) while (sparks.length) sparks.pop().remove();
 }
 
 // Draw digits without allocating strings during play.
@@ -160,13 +177,10 @@ export function update(): void {
   if (state == RUN) {
     if (gold && --gold == 0) fruit.asset = 2;
     if (chain) --chain;
-    const pace = max(8, STEP - (snake.length - 4) / 3);
-    if (++clock >= (held(R1) ? BOOST : pace)) {
-      clock = 0;
-      advance();
-    }
+    advance();
   }
   if (state <= RUN) animate();
+  drawBurst();
 
   text("SNAKE", 30, 9, GREEN);
   text("SCORE", 221, 9, WHITE);

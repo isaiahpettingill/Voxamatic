@@ -106,6 +106,9 @@ pub enum Write {
     Face = 21,
     Turn = 22,
     Flip = 23,
+    Voxel = 24,
+    Shoot = 25,
+    WorldChar = 28,
 }
 /// Queue a write without waiting for its result. Arguments follow the synchronous ABI.
 pub fn queue(priority: Priority, op: Write, [a, b, c, d, e]: [i32; 5]) -> bool {
@@ -118,4 +121,27 @@ pub fn follow(id: i32, x: i32, y: i32, z: i32, lead_ms: i32) -> i32 {
 /// Return the nearest breakable body in range of the given origin, or zero.
 pub fn nearest_breakable(id: i32, radius: i32) -> i32 {
     unsafe { vox(18, id, radius, 0, 0, 0) }
+}
+
+pub fn voxel(x: i32, y: i32, z: i32, rgb: i32) {
+    unsafe {
+        vox(24, x, y, z, rgb, 0);
+    }
+}
+pub fn shoot(id: i32, vx: i32, vy: i32, vz: i32, rgb: i32) -> i32 {
+    unsafe { vox(25, id, vx, vy, vz, rgb) }
+}
+pub fn hit(shot: i32) -> i32 {
+    unsafe { vox(26, shot, 0, 0, 0, 0) }
+}
+pub fn hit_at(shot: i32, axis: i32) -> i32 {
+    unsafe { vox(27, shot, axis, 0, 0, 0) }
+}
+pub fn world_text(text: &str, mut x: i32, y: i32, z: i32, rgb: i32) {
+    for c in text.bytes() {
+        unsafe {
+            vox(28, x, y, z, c.into(), rgb);
+        }
+        x = x.saturating_add(6);
+    }
 }

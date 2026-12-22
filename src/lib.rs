@@ -1,6 +1,7 @@
 pub mod cartridge;
 pub mod display;
 pub mod editor;
+pub mod effects;
 mod font;
 pub mod gpu;
 pub mod model;

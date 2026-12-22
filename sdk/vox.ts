@@ -30,6 +30,8 @@ export class Body {
   face(direction:i32):void { host(21,this.id,direction,0,0,0); }
   turn(quarters:i32=1,axis:i32=1):void { host(22,this.id,axis,quarters,0,0); }
   flip(axis:i32=0):void { host(23,this.id,axis,0,0,0); }
+  // Fire from the model center. Returns a shot ID for hit() on later ticks.
+  shoot(vx:i32,vy:i32,vz:i32,rgb:i32=0xffcf66):i32 { return host(25,this.id,vx,vy,vz,rgb); }
   teleport(x:i32,y:i32,z:i32):void { host(14,this.id,x,y,z,0); }
   velocity(x:i32,y:i32,z:i32):void { host(5,this.id,x,y,z,0); }
   kick(x:i32,y:i32,z:i32):void { host(5,this.id,x,y,z,1); }
@@ -75,3 +77,11 @@ export function text(message:string,x:i32=14,y:i32=12,color:i32=0xffcf66):void {
     x+=36;
   }
 }
+
+// World graphics last one tick. Draw from update().
+export function voxel(x:i32,y:i32,z:i32,rgb:i32):void { host(24,x,y,z,rgb,0); }
+export function worldText(message:string,x:i32,y:i32,z:i32,rgb:i32=0xffcf66):void {
+  for(let i=0;i<message.length;++i) host(28,x+6*i,y,z,message.charCodeAt(i),rgb);
+}
+export function hit(shot:i32):i32 { return host(26,shot,0,0,0,0); }
+export function hitAt(shot:i32,axis:i32):i32 { return host(27,shot,axis,0,0,0); }

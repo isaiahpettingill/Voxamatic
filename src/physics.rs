@@ -15,7 +15,10 @@ pub struct Entity {
     pub asset: usize,
     pub transform: Transform,
     damaged: bool,
-    previous: [f32; 3],
+    pub at: Point,
+    pub(crate) previous: Point,
+    // Accumulate motion smaller than one voxel without moving the collider off-grid.
+    carry: [f32; 3],
     handle: RigidBodyHandle,
 }
 #[derive(Default)]
@@ -36,6 +39,7 @@ pub struct World {
     templates: Vec<(Arc<Cells>, Option<SharedShape>, Join)>,
     pub camera: [f32; 3],
     pub tick: u32,
+    pub effects: crate::effects::Effects,
 }
 
 // Merge occupied cells into disjoint cuboids. Keep holes in the collision mesh.
@@ -64,9 +68,11 @@ fn mesh(cells: &Cells) -> Option<SharedShape> {
             }
         }
         let half = |n: i32| n as f32 * 0.5;
+        // Avoid corner contacts with the next floor tile on a grid seam.
+        // Leave Y flush so feet rest exactly on the floor.
         boxes.push((
             Isometry::translation(half(x + a), half(y + b), half(z + c)),
-            SharedShape::cuboid(half(a - x), half(b - y), half(c - z)),
+            SharedShape::cuboid(half(a - x) - 0.03, half(b - y), half(c - z) - 0.03),
         ));
     }
     (!boxes.is_empty()).then(|| SharedShape::compound(boxes))
@@ -107,18 +113,21 @@ impl World {
                 transform: Transform::default(),
                 damaged: false,
                 join: join.unwrap_or(default),
-                previous: [0.; 3],
+                at: [0; 3],
+                previous: [0; 3],
+                carry: [0.; 3],
                 handle: RigidBodyHandle::invalid(),
             },
             shape,
-            at.map(|v| v as f32),
+            at,
             dynamic,
         )
     }
-    fn insert(&mut self, mut e: Entity, shape: SharedShape, at: [f32; 3], dynamic: bool) -> i32 {
+    fn insert(&mut self, mut e: Entity, shape: SharedShape, at: Point, dynamic: bool) -> i32 {
         if self.entities.len() >= MAX_BODIES || self.next == i32::MAX {
             return 0;
         }
+        e.at = at;
         e.previous = at;
         self.next += 1;
         let body = if dynamic {
@@ -127,7 +136,7 @@ impl World {
             RigidBodyBuilder::fixed()
         };
         e.handle = self.bodies.insert(
-            body.translation(at.into())
+            body.translation(at.map(|x| x as f32).into())
                 .lock_rotations()
                 .ccd_enabled(dynamic)
                 .user_data(self.next as u128),
@@ -140,11 +149,18 @@ impl World {
         self.entities.insert(self.next, e);
         self.next
     }
-    pub fn position(&self, e: &Entity) -> [f32; 3] {
-        (*self.bodies[e.handle].translation()).into()
+    pub fn position(&self, e: &Entity) -> Point {
+        e.at
     }
     pub fn velocity(&self, id: i32) -> Option<[f32; 3]> {
         Some((*self.bodies[self.entities.get(&id)?.handle].linvel()).into())
+    }
+    pub fn shoot(&mut self, owner: i32, v: Point, color: Color) -> i32 {
+        let Some(e) = self.entities.get(&owner) else {
+            return 0;
+        };
+        let at = e.at.map(|x| x.saturating_add(self.sizes[e.asset] / 2));
+        self.effects.shoot(owner, at, v, color)
     }
     pub fn motion(&mut self, id: i32, v: [f32; 3], add: bool) -> bool {
         let Some(e) = self.entities.get(&id) else {
@@ -181,9 +197,12 @@ impl World {
         })
     }
     pub fn teleport(&mut self, id: i32, at: Point) -> bool {
-        let Some(e) = self.entities.get(&id) else {
+        let Some(e) = self.entities.get_mut(&id) else {
             return false;
         };
+        e.previous = at;
+        e.at = at;
+        e.carry = [0.; 3];
         self.bodies[e.handle].set_translation(at.map(|v| v as f32).into(), true);
         true
     }
@@ -303,7 +322,7 @@ impl World {
         if pieces.len() + self.entities.len() - usize::from(rest.is_empty()) > MAX_BODIES {
             return 0;
         }
-        let pos = self.position(e);
+        let pos = e.at;
         let speed = self.velocity(id).unwrap();
         let asset = e.asset;
         if let Some(shape) = mesh(&rest) {
@@ -326,7 +345,9 @@ impl World {
                     damaged: true,
                     cells: Arc::new(cells),
                     join: Join::Solid,
-                    previous: [0.; 3],
+                    at: [0; 3],
+                    previous: [0; 3],
+                    carry: [0.; 3],
                     handle: RigidBodyHandle::invalid(),
                 },
                 shape,
@@ -345,19 +366,15 @@ impl World {
         }
         count
     }
-    pub fn visible_position(&self, e: &Entity, alpha: f32, snap: bool) -> [f32; 3] {
-        let p = self.position(e);
-        if snap {
-            return p.map(f32::round);
-        }
-        std::array::from_fn(|i| e.previous[i] + (p[i] - e.previous[i]) * alpha)
+    pub fn visible_position(&self, e: &Entity, alpha: f32) -> Point {
+        crate::effects::sample(e.previous, e.at, alpha)
     }
     pub fn dynamic(&self, e: &Entity) -> bool {
         self.bodies[e.handle].is_dynamic()
     }
     pub fn step(&mut self) {
         for e in self.entities.values_mut() {
-            e.previous = (*self.bodies[e.handle].translation()).into();
+            e.previous = e.at;
         }
         let params = IntegrationParameters {
             dt: 1. / HZ as f32,
@@ -380,6 +397,22 @@ impl World {
             &(),
             &(),
         );
+        // The solver can integrate continuously inside a tick. Publish only
+        // lattice positions and start the next solve at those same positions.
+        for e in self.entities.values_mut() {
+            let body = &mut self.bodies[e.handle];
+            if !body.is_dynamic() || body.is_sleeping() {
+                continue;
+            }
+            for axis in 0..3 {
+                let travel = body.translation()[axis] - e.at[axis] as f32 + e.carry[axis];
+                let whole = (travel + 0.5).floor();
+                e.at[axis] = e.at[axis].saturating_add(whole as i32);
+                e.carry[axis] = travel - whole;
+            }
+            body.set_translation(e.at.map(|x| x as f32).into(), false);
+        }
+        self.effects.step(&self.entities, &self.sizes);
         self.tick = self.tick.wrapping_add(1)
     }
 }

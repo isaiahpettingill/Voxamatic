@@ -25,6 +25,8 @@ pub struct Glyph {
 }
 struct State {
     hud: Vec<Glyph>,
+    pending_hud: Vec<Glyph>,
+    pending_fx: Vec<crate::effects::Voxel>,
     view: Option<[f32; 3]>,
     world: World,
     limits: StoreLimits,
@@ -41,7 +43,7 @@ impl State {
         // retain the original synchronous ABI and return values.
         if (0x100..0x400).contains(&op) {
             let kind = op & 255;
-            if !matches!(kind, 5..=9 | 14 | 15 | 17 | 21..=23) {
+            if !matches!(kind, 5..=9 | 14 | 15 | 17 | 21..=25 | 28) {
                 return 0;
             }
             self.queues[(op as usize >> 8) - 1].push_back([kind, a, b, c, d, e]);
@@ -57,6 +59,7 @@ impl State {
             }
             return 1;
         }
+        let rgb = |n: i32| [(n >> 16) as u8, (n >> 8) as u8, n as u8];
         let w = &mut self.world;
         match op {
             0 => self.held,
@@ -66,9 +69,8 @@ impl State {
             4 => w
                 .entities
                 .get(&a)
-                .and_then(|x| w.position(x).get(b as usize).copied())
-                .unwrap_or_default()
-                .round() as i32,
+                .and_then(|x| x.at.get(b as usize).copied())
+                .unwrap_or_default(),
             5 => w.motion(a, [b as f32, c as f32, d as f32], e != 0) as i32,
             6 => w.spawn(a as usize, [b, c, d], e != 0, None),
             7 => w.remove(a) as i32,
@@ -94,12 +96,12 @@ impl State {
                 .map_or(0, |(&id, _)| id),
             14 => w.teleport(a, [b, c, d]) as i32,
             15 => w.set_asset(a, b as usize) as i32,
-            16 if self.hud.len() < 512 && (32..127).contains(&c) => {
-                self.hud.push(Glyph {
+            16 if (32..127).contains(&c) && (-8..640).contains(&a) && (-14..416).contains(&b) => {
+                self.pending_hud.push(Glyph {
                     x: a,
                     y: b,
                     ch: c as u8 as char,
-                    rgb: [(d >> 16) as u8, (d >> 8) as u8, d as u8],
+                    rgb: rgb(d),
                 });
                 1
             }
@@ -107,7 +109,7 @@ impl State {
                 let Some(body) = w.entities.get(&a) else {
                     return 0;
                 };
-                let p = w.position(body);
+                let p = body.at.map(|x| x as f32);
                 let vel = w.velocity(a).unwrap();
                 let lead = e.clamp(0, 500) as f32 / 1000.;
                 w.camera = [
@@ -122,13 +124,15 @@ impl State {
                     return 0;
                 };
                 let p = w.position(origin);
-                let radius = b.clamp(0, 4096) as f32;
+                let radius = b.clamp(0, 4096) as f64;
                 w.entities
                     .iter()
                     .filter(|(&id, body)| id != a && body.join != crate::model::Join::Solid)
                     .filter_map(|(&id, body)| {
                         let q = w.position(body);
-                        let d2 = (0..3).map(|i| (p[i] - q[i]).powi(2)).sum::<f32>();
+                        let d2 = (0..3)
+                            .map(|i| (p[i] as f64 - q[i] as f64).powi(2))
+                            .sum::<f64>();
                         (d2 <= radius * radius).then_some((id, d2))
                     })
                     .min_by(|x, y| x.1.total_cmp(&y.1))
@@ -152,6 +156,38 @@ impl State {
                     (b.clamp(7, 89) as f32).to_radians(),
                     c.clamp(100, 1200) as f32 / 100.,
                 ]);
+                1
+            }
+            24 => {
+                self.pending_fx.push(crate::effects::Voxel {
+                    at: [a, b, c],
+                    color: rgb(d),
+                });
+                1
+            }
+            25 => w.shoot(a, [b, c, d], rgb(e)),
+            26 => w.effects.hits.get(&a).map_or(0, |h| h.target),
+            27 => w
+                .effects
+                .hits
+                .get(&a)
+                .and_then(|h| h.local.get(b as usize))
+                .copied()
+                .unwrap_or(-1),
+            28 => {
+                let Some(ch) = char::from_u32(d as u32) else {
+                    return 0;
+                };
+                for (row, bits) in crate::font::rows(ch).into_iter().enumerate() {
+                    for col in 0..5 {
+                        if bits & (16 >> col) != 0 {
+                            self.pending_fx.push(crate::effects::Voxel {
+                                at: [a.saturating_add(col), b.saturating_add(6 - row as i32), c],
+                                color: rgb(e),
+                            });
+                        }
+                    }
+                }
                 1
             }
             _ => 0,
@@ -203,6 +239,8 @@ impl Game {
             State {
                 world: World::new(scene)?,
                 hud: vec![],
+                pending_hud: vec![],
+                pending_fx: vec![],
                 view: None,
                 limits,
                 held: 0,
@@ -300,7 +338,14 @@ impl Game {
             } else if !self.store.data().queues[1].is_empty() {
                 self.batch(1);
             } else if self.physics_pending {
-                self.store.data_mut().world.step();
+                // Publish complete buffers after deferred writes. A paused guest
+                // must not expose half a label or drop effects from input().
+                let state = self.store.data_mut();
+                std::mem::swap(&mut state.hud, &mut state.pending_hud);
+                std::mem::swap(&mut state.world.effects.voxels, &mut state.pending_fx);
+                state.pending_hud.clear();
+                state.pending_fx.clear();
+                state.world.step();
                 self.physics_pending = false;
                 self.ticks -= 1.;
             } else if !(self.store.data().queues[2].is_empty()
@@ -308,7 +353,6 @@ impl Game {
             {
                 self.batch(2);
             } else if self.ticks >= 1. {
-                self.store.data_mut().hud.clear();
                 let edges = std::mem::take(&mut self.tick_edges);
                 self.invoke(Task::Update, self.update, edges)?;
             } else {

@@ -225,6 +225,22 @@ impl CallbackTrait for Draw {
     }
 }
 impl Draw {
+    pub fn effects(&mut self, voxels: impl Iterator<Item = crate::effects::Voxel>) {
+        for voxel in voxels {
+            let low = std::array::from_fn(|i| voxel.at[i] as f32 - self.view.center[i]);
+            if (0..3).any(|i| {
+                low[i] >= VOLUME[i] as f32 * 0.5 || low[i] + 1. <= -(VOLUME[i] as f32) * 0.5
+            }) {
+                continue;
+            }
+            let [r, g, b] = voxel.color;
+            self.instances.push(Block {
+                low,
+                size: [1.; 3],
+                color: [r, g, b, 0],
+            });
+        }
+    }
     // Alpha 128 selects the HUD projection. Keep glyphs in the same
     // instanced draw as world blocks, with depth reserved in front.
     pub fn hud(&mut self, glyphs: &[crate::script::Glyph]) {
@@ -235,11 +251,11 @@ impl Draw {
                     if bits & (16 >> col) != 0 {
                         self.instances.push(Block {
                             low: [
-                                g.x as f32 + col as f32 * 1.5,
-                                g.y as f32 + row as f32 * 1.8,
+                                (g.x * 2 + col * 3) as f32,
+                                (g.y * 2 + row as i32 * 3) as f32,
                                 0.,
                             ],
-                            size: [1.5, 1.8, 1.5],
+                            size: [3.; 3],
                             color: [r, gc, b, 128],
                         });
                     }

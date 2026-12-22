@@ -137,7 +137,6 @@ pub struct Studio {
     gpu: crate::gpu::Cache,
     play_view: View,
     script_view: Option<[f32; 3]>,
-    snap_motion: bool,
     follow_speed: f32,
     game: Option<Game>,
     pub keys: i32,
@@ -236,7 +235,6 @@ impl Studio {
             gpu: Default::default(),
             play_view: View::default(),
             script_view: None,
-            snap_motion: false,
             follow_speed: 9.,
             game: None,
             keys: 0,
@@ -455,7 +453,6 @@ impl Studio {
                 ui.label(&self.scene.meta.author);
                 ui.label(&self.scene.meta.license);
                 ui.menu_button("Camera", |ui| {
-                    ui.checkbox(&mut self.snap_motion, "Snap bodies to voxels");
                     ui.add(Slider::new(&mut self.follow_speed, 2.0..=22.).text("Follow speed"));
                     ui.add(Slider::new(&mut self.play_view.zoom, 1.0..=12.).text("Zoom"));
                     if ui.button("Reset camera").clicked() {
@@ -1087,9 +1084,10 @@ impl Studio {
             view = *v;
             draw = self.gpu.begin(view);
             for e in w.entities.values() {
-                let pos = w.visible_position(e, self.elapsed, self.snap_motion);
+                let pos = w.visible_position(e, self.elapsed).map(|x| x as f32);
                 self.gpu.add(&mut draw, &e.cells, pos, false, w.dynamic(e));
             }
+            draw.effects(w.effects.visible(self.elapsed));
         } else {
             draw = self.gpu.begin(view);
             draw.fit(scale, rect.size());

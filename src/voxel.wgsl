@@ -32,7 +32,7 @@ struct Vertex {
                  0.5-dot(p,camera.eye.xyz)/384.,1.);
   if hud {
     // Oblique projection of the raised letter faces in 640 x 416 HUD units.
-    let screen=p.xy+(size.z-p.z)*vec2f(0.36,0.64);
+    let screen=(p.xy+(size.z-p.z)*vec2f(0.36,0.64))*0.5;
     out.clip=vec4f(screen*vec2f(2./640.,-2./416.)+vec2f(-1.,1.),0.015-p.z*0.004,1.);
   }
   out.normal=normal*(side*2.-1.);

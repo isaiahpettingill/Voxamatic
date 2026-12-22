@@ -114,6 +114,35 @@ Format 1 uses four root files. The manifest stores the metadata, numeric format 
 
 Use `view(45, 35, 370)` to set yaw and pitch in degrees and zoom in percent. The world has no wall at the display edge. Rapier uses floating-point coordinates, so precision decreases far from the origin. Y is up. Dynamic bodies translate with locked rotation and continuous collision detection. The display clips to 192 × 112 × 192 voxels centered on the camera. Wgpu draws merged boxes with depth testing, directional light, edge highlights, distance haze and contact shadows for up to eight dynamic bodies. Browsers can use WebGPU or WebGL2. The 640 × 416 coordinate system sets the projection and HUD layout. The GPU rasterizes at the viewport resolution.
 
+### Grid movement and effects
+
+Game objects, fragments and shots occupy integer voxel coordinates. The camera can pan smoothly between them. Rapier uses floats within a 60 Hz simulation step. At the end of each step the engine moves the collider to a whole voxel and carries any unused displacement into the next tick. The renderer samples whole voxels along the path. Teleports discard old motion. Snake advances one tile over several ticks so the head moves through the intervening voxels.
+
+The display batches temporary effects with the world. They have depth, can disappear behind a wall, and consume no physics bodies. Call these functions in `update()` for as many ticks as needed.
+
+```ts
+voxel(4, 12, 6, 0xffcc66);
+worldText("HIT", 0, 14, 6, 0x99ffcc);
+text("SCORE", 12, 12, 0xffffff);
+```
+
+`worldText` places 5×7 letters on the XY plane at the supplied lower-left corner. `text` draws the same voxel font in a camera-facing layer. Studio controls use desktop UI text.
+
+To try projectiles, start with a fresh Snake scene, open [target.ts](examples/target.ts) in Code and press **F8**, then **K**. The shot starts at the center of the source model cube. A shot ignores its owner, travels in a straight line, and stops at the first occupied voxel. It expires after three seconds. The velocity components are in voxels per second, clamped to ±512. A hit reports the target for one simulation tick. Scripts decide how to damage the object.
+
+```ts
+// Save the shot ID when firing.
+shot = player.shoot(72, 0, 0, 0xffed99);
+
+// Poll in update().
+const target = hit(shot);
+if (target) {
+  body(target).strike(hitAt(shot, 0), hitAt(shot, 1), hitAt(shot, 2), 2);
+}
+```
+
+In C and Rust, use `shoot(id, vx, vy, vz, rgb)`, `hit(shot)`, `hit_at(shot, axis)`, `voxel(x, y, z, rgb)` and `world_text(message, x, y, z, rgb)`. Hit coordinates are local to the target in its current orientation. A missing hit returns 0 for the target and −1 for its coordinates.
+
 ### Sculpt a model
 
 Press X, Y or Z for side, top or front slices. Toggle **Plane** to hide the slice in the 3D editor. **3D only** gives the model the entire workspace. Right-drag to orbit, including below the model, and scroll to zoom.
@@ -139,7 +168,7 @@ Ordinary calls return their result immediately. For independent writes, use `vx_
 
 - held and pressed return button masks. ticks measures simulation time. random_int uses a reproducible seed.
 - Placement IDs start at 1 in scene order. Deleting a placement changes subsequent initial IDs on the next play. Asset indices start at 0. next_id iterates live handles, ending at 0. A failed spawn returns 0.
-- pos and speed use axes 0, 1 and 2 and round to whole units. velocity sets voxels per second. kick adds velocity. teleport moves a body. set_asset changes its model, collision shape and join.
+- pos and speed use axes 0, 1 and 2. Positions are integers. The SDK rounds speed to whole units. velocity sets voxels per second. kick adds velocity. teleport moves a body. set_asset changes its model, collision shape and join.
 - contact reads the previous physics step. Use 0 for any other body. nearest_breakable finds a non-solid target within range. strike takes local voxel coordinates and a radius. despawn removes a body.
 - camera sets a world-space target. follow tracks a body at a local offset with 0–500 ms of horizontal look-ahead. label draws ASCII text with a 24-bit RGB color each frame.
 

@@ -1,5 +1,6 @@
 """Run in CI with the locally built Pages directory served on loopback."""
 from threading import Thread
+from pathlib import Path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from functools import partial
 from playwright.sync_api import sync_playwright
@@ -64,6 +65,12 @@ with sync_playwright() as pw:
         page.wait_for_function("Number(document.querySelector('canvas').dataset.tick) > 3")
         page.keyboard.press("Escape")
         page.wait_for_selector('canvas[data-playing="false"]')
+        load_ts(Path("examples/target.ts").read_text())
+        page.wait_for_selector('canvas[data-playing="true"][data-build="ok"]',timeout=30000)
+        page.keyboard.press("k", delay=50)
+        tick = int(page.locator("canvas").get_attribute("data-tick"))
+        page.wait_for_function("t => Number(document.querySelector('canvas').dataset.tick) >= t+26", arg=tick)
+        page.screenshot(path="target/impact.png")
         assert not errors, errors
     finally:
         if not page.is_closed():
