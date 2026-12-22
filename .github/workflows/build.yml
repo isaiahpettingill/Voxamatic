@@ -30,13 +30,19 @@ jobs:
             target/release/voxamatic new "$RUNNER_TEMP/$lang" "$lang"
             if [[ $lang == assemblyscript ]]; then
               target/release/voxamatic build "$RUNNER_TEMP/$lang"
+              cmp examples/starter.wasm "$RUNNER_TEMP/$lang/game.wasm"
             else
               make -B -C "$RUNNER_TEMP/$lang"
             fi
             target/release/voxamatic pack "$RUNNER_TEMP/$lang"
             target/release/voxamatic --check "$RUNNER_TEMP/$lang/game.wasm"
           done
-          cp "$RUNNER_TEMP/assemblyscript/game.vxgame" target/Pier.vxgame
+          cd "$RUNNER_TEMP/assemblyscript"
+          jq '.title = "Orchard Rush" | .license = "0BSD"' manifest.json > cartridge.json
+          mv cartridge.json manifest.json
+          cd "$GITHUB_WORKSPACE"
+          target/release/voxamatic pack "$RUNNER_TEMP/assemblyscript"
+          cp "$RUNNER_TEMP/assemblyscript/game.vxgame" target/Orchard-Rush.vxgame
           bash packaging/linux.sh
           timeout 60 xvfb-run -a target/Voxamatic-x86_64.AppImage --appimage-extract-and-run --smoke
       - uses: actions/upload-artifact@v4
@@ -44,7 +50,7 @@ jobs:
           name: linux-x64
           path: |
             target/*.AppImage
-            target/Pier.vxgame
+            target/Orchard-Rush.vxgame
   windows:
     runs-on: windows-latest
     steps:

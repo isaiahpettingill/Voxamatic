@@ -89,6 +89,7 @@ pub struct Studio {
     model_view: View,
     gpu: crate::gpu::Cache,
     play_view: View,
+    script_view: Option<[f32; 3]>,
     snap_motion: bool,
     follow_speed: f32,
     game: Option<Game>,
@@ -106,7 +107,7 @@ impl Studio {
         s.source = if let Some(src) = &p.source {
             match p.source_text() {
                 Ok(text) => {
-                    let built = text == include_str!("../examples/pier.ts")
+                    let built = text == include_str!("../examples/orchard.ts")
                         && std::fs::read(p.root.join(&p.wasm))
                             .is_ok_and(|bytes| bytes == include_bytes!("../examples/starter.wasm"))
                         && p.sdk().is_ok_and(|sdk| sdk == code::SDK);
@@ -185,6 +186,7 @@ impl Studio {
             plane: 0,
             gpu: Default::default(),
             play_view: View::default(),
+            script_view: None,
             snap_motion: false,
             follow_speed: 9.,
             game: None,
@@ -300,6 +302,7 @@ impl Studio {
         self.game = Some(Game::new(&self.scene, &bytes)?);
         self.edges = 0;
         self.elapsed = 0.;
+        self.script_view = None;
         self.play_view = View {
             center: self.scene.camera.map(|v| v as f32),
             zoom: 4.6,
@@ -313,6 +316,12 @@ impl Studio {
         let Some(g) = &mut self.game else {
             return Ok(());
         };
+        if let Some([yaw, pitch, zoom]) = g.view().filter(|v| Some(*v) != self.script_view) {
+            self.script_view = g.view();
+            self.play_view.yaw = yaw;
+            self.play_view.pitch = pitch;
+            self.play_view.zoom = zoom;
+        }
         let now = Instant::now();
         let ticks = (now - self.clock).as_secs_f64().min(0.15) * HZ as f64;
         self.clock = now;
@@ -398,6 +407,7 @@ impl Studio {
                     ui.add(Slider::new(&mut self.follow_speed, 2.0..=22.).text("Follow speed"));
                     ui.add(Slider::new(&mut self.play_view.zoom, 1.0..=12.).text("Zoom"));
                     if ui.button("Reset camera").clicked() {
+                        self.script_view = None;
                         self.play_view = View {
                             center: self.play_view.center,
                             zoom: 4.6,
@@ -1183,7 +1193,7 @@ impl Studio {
                 ui.add_space(5.);
             });
         let hint = if self.playing() {
-            "WASD  Move     Space  Jump     K  Break     L  Drop"
+            "Right drag  Orbit     Wheel  Zoom     Esc  Stop"
         } else if self.source.active {
             "F8  Build and play     Ctrl+S  Save     Click an API example to copy"
         } else if self.design {

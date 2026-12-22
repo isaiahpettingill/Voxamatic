@@ -25,6 +25,7 @@ pub struct Glyph {
 }
 struct State {
     hud: Vec<Glyph>,
+    view: Option<[f32; 3]>,
     world: World,
     limits: StoreLimits,
     held: i32,
@@ -133,6 +134,14 @@ impl State {
                     .min_by(|x, y| x.1.total_cmp(&y.1))
                     .map_or(0, |x| x.0)
             }
+            20 => {
+                self.view = Some([
+                    (a as f32).to_radians(),
+                    (b.clamp(7, 89) as f32).to_radians(),
+                    c.clamp(100, 1200) as f32 / 100.,
+                ]);
+                1
+            }
             _ => 0,
         }
     }
@@ -182,6 +191,7 @@ impl Game {
             State {
                 world: World::new(scene)?,
                 hud: vec![],
+                view: None,
                 limits,
                 held: 0,
                 pressed: 0,
@@ -220,6 +230,9 @@ impl Game {
             game.invoke(Task::Init, init, 0)?;
         }
         Ok(game)
+    }
+    pub fn view(&self) -> Option<[f32; 3]> {
+        self.store.data().view
     }
     pub fn hud(&self) -> &[Glyph] {
         &self.store.data().hud

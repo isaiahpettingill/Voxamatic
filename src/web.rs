@@ -93,7 +93,7 @@ pub async fn launch(canvas: web_sys::HtmlCanvasElement) -> Result<(), JsValue> {
             options,
             Box::new(|cc| {
                 crate::gpu::setup(cc.wgpu_render_state.as_ref().unwrap());
-                Ok(Box::new(Studio::from_scene(Scene::sample())?))
+                Ok(Box::new(Studio::from_scene(Scene::orchard())?))
             }),
         )
         .await

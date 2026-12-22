@@ -12,6 +12,7 @@ export function pressed(button:i32):bool { return (host(1,0,0,0,0,0) & button) !
 export function ticks():i32 { return host(2,0,0,0,0,0); }
 export function random(limit:i32):i32 { return limit>0 ? host(11,0,0,0,0,0)%limit : 0; }
 export function camera(x:i32,y:i32,z:i32):void { host(9,x,y,z,0,0); }
+export function view(yaw:i32,pitch:i32,zoomPercent:i32):void { host(20,yaw,pitch,zoomPercent,0,0); }
 
 export class Body {
   constructor(public id:i32) {}
