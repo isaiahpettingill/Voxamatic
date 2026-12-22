@@ -105,24 +105,53 @@ jobs:
         with:
           name: studio-screen
           path: target/*.png
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-artifact@v4
         with:
-          path: target/site
+          name: web-site
+          path: target/site/
+          if-no-files-found: error
   pages:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: web
     runs-on: ubuntu-latest
     permissions:
+      contents: write
       pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     concurrency: pages
     steps:
-      - uses: actions/configure-pages@v5
-      - uses: actions/deploy-pages@v4
-        id: deployment
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-site
+          path: ${{ runner.temp }}/site
+      - name: Publish the tested site through the configured Pages branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "Skipping superseded main build."
+            exit 0
+          fi
+          site="$RUNNER_TEMP/site"
+          for file in index.html voxamatic.js voxamatic_bg.wasm compiler.js; do
+            test -s "$site/$file"
+          done
+          # Preserve repository metadata and custom domain settings.
+          git rm --ignore-unmatch -- binaryen.wasm
+          cp -R "$site/." .
+          touch .nojekyll
+          git add --all
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Publish Studio from $GITHUB_SHA"
+            git push origin HEAD:gh-pages
+          fi
+          # GITHUB_TOKEN pushes do not automatically start a Pages build.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
   release:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     needs: [linux, windows, web]
