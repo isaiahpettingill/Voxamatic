@@ -42,6 +42,7 @@ pub struct Entity {
 #[derive(Default)]
 pub struct World {
     pipeline: PhysicsPipeline,
+    flush_removals: bool,
     islands: IslandManager,
     broad: BroadPhaseMultiSap,
     narrow: NarrowPhase,
@@ -54,8 +55,8 @@ pub struct World {
     next: i32,
     sizes: Vec<i32>,
     clips: Vec<Vec<(usize, u32)>>,
-    variants: HashMap<(usize, Transform), (Arc<Cells>, SharedShape)>,
-    templates: Vec<(Arc<Cells>, Option<SharedShape>, Join)>,
+    variants: HashMap<(usize, Transform), (Arc<Cells>, Geometry)>,
+    templates: Vec<(Arc<Cells>, Option<Geometry>, Join)>,
     pub camera: [f64; 3],
     pub origin: Point,
     fractures: VecDeque<Fracture>,
@@ -65,8 +66,22 @@ pub struct World {
     pub effects: crate::effects::Effects,
 }
 
+// Keep the model origin on its voxel grid even when the only box is offset.
+// A direct cuboid avoids a compound hierarchy and its extra collision dispatch.
+#[derive(Clone)]
+struct Geometry {
+    offset: Isometry<Real>,
+    shape: SharedShape,
+}
+impl Geometry {
+    fn apply(self, collider: &mut Collider) {
+        collider.set_position_wrt_parent(self.offset);
+        collider.set_shape(self.shape);
+    }
+}
+
 // Merge occupied cells into disjoint cuboids. Keep holes in the collision mesh.
-fn mesh(cells: &Cells) -> Option<SharedShape> {
+fn mesh(cells: &Cells) -> Option<Geometry> {
     let mut left: HashSet<Point> = cells.keys().copied().collect();
     let mut boxes = vec![];
     for &[x, y, z] in cells.keys() {
@@ -98,7 +113,12 @@ fn mesh(cells: &Cells) -> Option<SharedShape> {
             SharedShape::cuboid(half(a - x) - 0.03, half(b - y), half(c - z) - 0.03),
         ));
     }
-    (!boxes.is_empty()).then(|| SharedShape::compound(boxes))
+    let (offset, shape) = match boxes.len() {
+        0 => return None,
+        1 => boxes.pop().unwrap(),
+        _ => (Isometry::identity(), SharedShape::compound(boxes)),
+    };
+    Some(Geometry { offset, shape })
 }
 impl World {
     pub fn new(scene: &Scene) -> Result<Self> {
@@ -146,7 +166,7 @@ impl World {
             dynamic,
         )
     }
-    fn insert(&mut self, mut e: Entity, shape: SharedShape, at: Point, dynamic: bool) -> i32 {
+    fn insert(&mut self, mut e: Entity, shape: Geometry, at: Point, dynamic: bool) -> i32 {
         if self.next == i32::MAX {
             return 0;
         }
@@ -166,7 +186,10 @@ impl World {
                 .user_data(self.next as u128),
         );
         self.colliders.insert_with_parent(
-            ColliderBuilder::new(shape).friction(0.58).restitution(0.08),
+            ColliderBuilder::new(shape.shape)
+                .position(shape.offset)
+                .friction(0.58)
+                .restitution(0.08),
             e.handle,
             &mut self.bodies,
         );
@@ -232,7 +255,7 @@ impl World {
         self.bodies[e.handle].set_translation(p.into(), true);
         true
     }
-    fn variant(&mut self, asset: usize, t: Transform) -> Option<(Arc<Cells>, SharedShape)> {
+    fn variant(&mut self, asset: usize, t: Transform) -> Option<(Arc<Cells>, Geometry)> {
         let (source, shape, _) = self.templates.get(asset)?;
         if t.identity() {
             return Some((source.clone(), shape.clone()?));
@@ -276,7 +299,7 @@ impl World {
         let e = self.entities.get_mut(&id).unwrap();
         e.transform = t;
         e.cells = cells;
-        self.colliders[self.bodies[e.handle].colliders()[0]].set_shape(shape);
+        shape.apply(&mut self.colliders[self.bodies[e.handle].colliders()[0]]);
         self.bodies[e.handle].wake_up(true);
         true
     }
@@ -293,7 +316,7 @@ impl World {
         e.damaged = false;
         e.animation = None;
         e.join = self.templates[asset].2;
-        self.colliders[self.bodies[e.handle].colliders()[0]].set_shape(shape);
+        shape.apply(&mut self.colliders[self.bodies[e.handle].colliders()[0]]);
         self.bodies[e.handle].wake_up(true);
         true
     }
@@ -343,6 +366,7 @@ impl World {
         let Some(e) = self.entities.remove(&id) else {
             return false;
         };
+        self.flush_removals = true;
         self.bodies.remove(
             e.handle,
             &mut self.islands,
@@ -410,7 +434,7 @@ impl World {
             e.cells = Arc::new(rest);
             e.damaged = true;
             e.animation = None;
-            self.colliders[self.bodies[e.handle].colliders()[0]].set_shape(shape);
+            shape.apply(&mut self.colliders[self.bodies[e.handle].colliders()[0]]);
             self.bodies[e.handle].wake_up(true);
         } else {
             self.remove(id);
@@ -513,18 +537,36 @@ impl World {
         if rebase {
             self.origin = focus;
         }
+        // Mutable indexing marks a Rapier body as modified. Read fixed and
+        // sleeping bodies without putting them back into the update queue.
+        let mut solve = std::mem::take(&mut self.flush_removals);
         for e in self.entities.values_mut() {
-            let body = &mut self.bodies[e.handle];
-            if rebase || body.is_dynamic() && body.is_enabled() {
+            let body = &self.bodies[e.handle];
+            let dynamic = body.is_dynamic();
+            solve |= dynamic;
+            if rebase {
                 let p = relative(e.at, self.origin);
+                let body = &mut self.bodies[e.handle];
                 body.set_enabled(active(p));
-                if rebase && active(p) {
+                if active(p) {
                     body.set_translation(p.into(), true);
                 }
+            } else if dynamic && body.is_enabled() && !active(relative(e.at, self.origin)) {
+                self.bodies[e.handle].set_enabled(false);
             }
-
             e.previous = e.at;
         }
+        // Fixed bodies cannot collide with each other. Their pending changes
+        // are synchronized on the next dynamic step. Shots use the voxel grid.
+        if solve {
+            self.solve();
+        }
+        self.effects.step(&self.entities, &self.sizes);
+        // Input, motion and projectile hits take priority over debris.
+        self.release(32, deadline);
+        self.tick = self.tick.wrapping_add(1);
+    }
+    fn solve(&mut self) {
         let params = IntegrationParameters {
             dt: 1. / HZ as f32,
             length_unit: 8.,
@@ -549,7 +591,7 @@ impl World {
         // The solver can integrate continuously inside a tick. Publish only
         // lattice positions and start the next solve at those same positions.
         for e in self.entities.values_mut() {
-            let body = &mut self.bodies[e.handle];
+            let body = &self.bodies[e.handle];
             if !body.is_enabled() || !body.is_dynamic() || body.is_sleeping() {
                 continue;
             }
@@ -560,12 +602,7 @@ impl World {
                 e.at[axis] = e.at[axis].saturating_add(whole as i32);
                 e.carry[axis] = travel - whole;
             }
-            body.set_translation(relative(e.at, self.origin).into(), false);
+            self.bodies[e.handle].set_translation(relative(e.at, self.origin).into(), false);
         }
-        self.effects.step(&self.entities, &self.sizes);
-        // Input, motion and projectile hits take priority. Always make progress
-        // even under load, but yield between individual collider creations.
-        self.release(32, deadline);
-        self.tick = self.tick.wrapping_add(1)
     }
 }

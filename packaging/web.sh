@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cargo build --locked --release --lib --target wasm32-unknown-unknown
+# Enable SIMD for the browser engine only. Guest cartridges still target plain WASM.
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="${CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS:-} -Ctarget-feature=+simd128" \
+  cargo build --locked --release --lib --target wasm32-unknown-unknown
 mkdir -p target/site
 npm ci --ignore-scripts --no-audit --no-fund
 npm run compiler
