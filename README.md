@@ -220,6 +220,14 @@ Ordinary calls return their result immediately. For independent writes, use `vx_
 - contact reads the previous physics step. Use 0 for any other body. nearest_breakable finds a non-solid target within range. strike takes local voxel coordinates and a radius. despawn removes a body.
 - camera sets a world-space target. follow tracks a body at a local offset with 0–500 ms of horizontal look-ahead. label draws ASCII text with a 24-bit RGB color each frame.
 
+## Physics performance
+
+Rapier uses stable SIMD on desktop and in the packaged web engine. The web engine requires WebAssembly SIMD support. Guest cartridges still target plain WebAssembly. Enhanced determinism stays off, so exact cross-platform physics replays are not guaranteed.
+
+Fixed-only scenes skip the rigid-body solver unless removals need processing. Animations, voxel shots and fragment queues still advance. A single merged box uses a direct cuboid at its local offset. Irregular models keep their compound collision shapes. The solver runs at 60 Hz with four solver iterations and up to four continuous collision detection substeps.
+
+Run `cargo bench --bench physics` for mean, median and 95th-percentile times. It measures simulation ticks for Snake, Pier, 256 stacked bodies and a 512-fragment break. It excludes scene creation, the initial strike, scripts and rendering.
+
 ## Build and release
 
 Use stable Rust with Cargo and a graphics driver. Linux builds also need pkg-config and the ALSA development package (`libasound2-dev` on Ubuntu, `alsa-lib` on Arch). For local AssemblyScript builds, install Node 22 and run `npm ci --ignore-scripts` once at the repository root. Run `cargo test --workspace --release --locked` and `cargo run --release`. For the browser install the wasm32 target and `cargo install wasm-bindgen-cli --version 0.2.130 --locked`, then run `bash packaging/web.sh`. Serve `target/site` over HTTPS or localhost.

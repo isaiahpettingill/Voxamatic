@@ -616,3 +616,51 @@ fn due_updates_do_not_wait_for_background_queue() {
     g.frame(0, 0, 0., None).unwrap();
     assert_eq!(g.world().camera[0], 42.);
 }
+
+#[test]
+fn fixed_scene_resumes_collision_after_teleport_and_removal() {
+    let mut scene = block(8, Join::Solid);
+    scene.assets[0].paint.retain(|(p, _)| p[1] == 2);
+    let mut particle = Asset::new("Particle", 8, false);
+    particle.paint.push(([0; 3], PALETTE[1]));
+    scene.assets.push(particle);
+    let mut w = World::new(&scene).unwrap();
+    for x in 1..=32 {
+        w.teleport(1, [x, 0, 0]);
+        w.step();
+    }
+    let id = w.spawn(1, [35, 9, 3], true, None);
+    for _ in 0..60 {
+        w.step();
+    }
+    assert_eq!(w.entities[&id].at, [35, 3, 3]);
+    assert!(w.contact(id, 1));
+    assert!(w.remove(id));
+    w.step();
+    assert!(!w.contact(1, 0));
+    // Reorient an offset cuboid after Rapier has already seen the old shape.
+    assert!(w.set_transform(1, Transform::default().flip(1)));
+    w.step();
+    let id = w.spawn(1, [35, 9, 3], true, None);
+    for _ in 0..60 {
+        w.step();
+    }
+    assert_eq!(w.entities[&id].at, [35, 6, 3]);
+    assert!(w.contact(id, 1));
+}
+
+#[test]
+fn fast_voxel_cannot_cross_one_voxel_wall() {
+    let mut scene = block(8, Join::Solid);
+    scene.assets[0].paint.retain(|(p, _)| p[0] == 5);
+    let mut ball = Asset::new("Ball", 8, false);
+    ball.paint.push(([0; 3], PALETTE[1]));
+    scene.assets.push(ball);
+    let mut w = World::new(&scene).unwrap();
+    let id = w.spawn(1, [0, 4, 4], true, None);
+    w.motion(id, [512., 0., 0.], false);
+    for _ in 0..4 {
+        w.step();
+        assert!(w.entities[&id].at[0] <= 4);
+    }
+}

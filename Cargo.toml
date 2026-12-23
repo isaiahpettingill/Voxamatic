@@ -13,7 +13,7 @@ egui_code_editor = "=0.2.13"
 egui-wgpu="0.31.1"
 wgpu={version="24",features=["webgl","webgpu","wgsl"]}
 bytemuck={version="1",features=["derive"]}
-rapier3d="0.23"
+rapier3d={version="0.23",features=["simd-stable"]}
 serde={version="1",features=["derive"]}
 serde_json="1"
 wasmi="0.40"
@@ -52,3 +52,7 @@ wat="1"
 
 [profile.dev]
 debug=0
+
+[[bench]]
+name="physics"
+harness=false
