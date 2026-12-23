@@ -42,6 +42,7 @@ dialog{max-width:min(560px,88vw);max-height:82dvh;border:1px solid #555c7b;borde
 dialog::backdrop{background:#111425bd}
 dialog button,dialog summary,dialog label{display:inline-block;border:0;background:#393d54;color:inherit;padding:12px;margin:3px;border-radius:6px;cursor:pointer;font:inherit}
 dialog summary{color:#8ae2d3;display:list-item}
+dialog canvas{position:static;vertical-align:middle;image-rendering:pixelated;width:40px;height:40px;margin-right:12px}
 dialog h3{margin-bottom:6px}
 output{position:fixed;bottom:10%;left:5%;right:5%;background:#75354b;color:white;padding:14px;z-index:5}
 body.swap .cluster:first-child{order:2}
@@ -51,7 +52,7 @@ body.noPad main{margin-inline:0}
 </style>
 <header>
 
-<input hidden type="file" accept=".vxgame,.vxproject,.ts">
+<input hidden type="file" accept=".vxgame,.vxproject,.ts,.vox,.png">
 <span role="status">Starting studio…</span>
 
 </header>
@@ -60,7 +61,7 @@ body.noPad main{margin-inline:0}
 <button value="close" style="float:right">Close</button>
 <h2>Projects</h2>
 <button value="open">Open file</button><button data-template="blank">New blank</button>
-<button data-template="snake">Snake</button><button data-template="pier">Pier</button>
+<button data-template="snake">Snake</button><button data-template="pier">Pier</button><button data-template="rules">Visual rules</button>
 <h3>Recent projects</h3>
 <p>Up to eight local revisions per project. Save a file to keep a permanent copy.</p>
 <section></section>
@@ -85,7 +86,7 @@ body.noPad main{margin-inline:0}
 </div>
 <script type="module">
 import {installProjects} from "./projects.js";
-import init,{launch,keys,load_game,load_source,load_project,new_project} from "./voxamatic.js";
+import init,{launch,keys,load_game,load_source,load_asset,load_project,new_project} from "./voxamatic.js";
 const canvas=document.querySelector("canvas"), status=document.querySelector("span"), picker=document.querySelector("input"), header=document.querySelector("header");
 const coarse=matchMedia("(any-pointer:coarse)");
 window.vxTouch=()=>coarse.matches;
@@ -108,6 +109,7 @@ window.compileVx=(source,sdk)=>new Promise((resolve,reject)=>{
   };
   worker.onerror=e=>finish(null,e.message||"Could not load compiler");
 });
+window.downloadModel=(bytes,name)=>download(bytes,name,"application/octet-stream");
 window.downloadVx=bytes=>download(bytes,"game.vxgame","application/zip");
 window.downloadSource=text=>download(text,"main.ts","text/plain");
 function download(bytes,name,type){
@@ -181,7 +183,12 @@ try{
   header.hidden=true;
   picker.onchange=async()=>{
     const f=picker.files[0];picker.value="";
-    if(!f || !discard())return;
+    if(!f)return;
+    if(/\.(vox|png)$/i.test(f.name)){
+      if(f.size>4194304)return window.vxWarn("Model exceeds 4 MiB");
+      load_asset(new Uint8Array(await f.arrayBuffer()),f.name.slice(0,-4));return;
+    }
+    if(!discard())return;
     try{
       if(f.name.toLowerCase().endsWith(".ts")){
         if(f.size>1048576)throw Error("Source exceeds 1 MiB");

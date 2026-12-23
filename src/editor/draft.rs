@@ -7,6 +7,35 @@ use std::io::{Cursor, Read, Write};
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 impl Studio {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn portable(path: &std::path::Path) -> Result<Self> {
+        let mut bytes = vec![];
+        std::fs::File::open(path)?
+            .take(MAX_FILE as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        let mut studio = Self::read_project(&bytes)?;
+        studio.path = path.into();
+        Ok(studio)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn save_portable(&mut self) -> bool {
+        let result = self.project_bytes().and_then(|bytes| {
+            let mut temp = tempfile::NamedTempFile::new_in(
+                self.path.parent().unwrap_or(std::path::Path::new(".")),
+            )?;
+            temp.write_all(&bytes)?;
+            temp.persist(&self.path)?;
+            Ok(())
+        });
+        if let Err(e) = result {
+            self.status = e.to_string();
+            return false;
+        }
+        self.saved = self.scene.clone();
+        self.source.saved = self.source.text.clone();
+        self.status = "Saved editable project".into();
+        true
+    }
     pub fn project_bytes(&self) -> Result<Vec<u8>> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         let mut add = |name: &str, data: &[u8], limit: usize| -> Result<()> {
@@ -73,7 +102,7 @@ impl Studio {
     pub(crate) fn new_template(kind: &str) -> Result<Self> {
         let mut s = match kind {
             "snake" => Self::from_scene(Scene::snake())?,
-            "pier" => Self::from_scene(Scene::sample())?,
+            "pier" | "rules" => Self::from_scene(Scene::sample())?,
             "blank" => {
                 let mut scene = Scene::sample();
                 scene.assets = vec![Asset::new("Sprite", 8, false)];
@@ -84,7 +113,13 @@ impl Studio {
             }
             _ => anyhow::bail!("Unknown template"),
         };
-        if kind != "snake" {
+        if kind == "rules" {
+            s.scene.meta.title = "Rules".into();
+            s.saved = s.scene.clone();
+            s.last = s.scene.clone();
+            s.source = Source::new("main.ts".into(), rules::starter(), false);
+            s.source.active = true;
+        } else if kind != "snake" {
             let text = if kind == "pier" {
                 include_str!("../../examples/pier.ts")
             } else {
@@ -99,10 +134,23 @@ impl Studio {
         Ok(s)
     }
     #[cfg(target_arch = "wasm32")]
+    fn send_draft(&self, bytes: &[u8], manual: bool) {
+        let n = self.scene.assets[self.asset].size as usize;
+        let mut icon = vec![0u8; n * n * 4];
+        for (&[x, _, z], rgb) in self.cache[self.asset].iter() {
+            let start = (x as usize + n * z as usize) * 4;
+            icon[start..start + 3].copy_from_slice(rgb);
+            icon[start + 3] = 255;
+        }
+        crate::web::save_draft(bytes, &self.scene.meta.title, manual, &icon);
+    }
+    #[cfg(target_arch = "wasm32")]
     pub(super) fn save_project(&mut self) -> bool {
         match self.project_bytes() {
             Ok(data) => {
-                crate::web::save_draft(&data, &self.scene.meta.title, true);
+                self.send_draft(&data, true);
+                self.recovery_pending = false;
+                self.recovery_text.clone_from(&self.source.text);
                 self.saved = self.scene.clone();
                 self.source.saved = self.source.text.clone();
                 self.status = "Downloaded editable project".into();
@@ -130,7 +178,7 @@ impl Studio {
         self.recovery_time = Instant::now();
         self.recovery_pending = false;
         match self.project_bytes() {
-            Ok(bytes) => crate::web::save_draft(&bytes, &self.scene.meta.title, false),
+            Ok(bytes) => self.send_draft(&bytes, false),
             Err(e) => crate::web::warn(&e.to_string()),
         }
     }

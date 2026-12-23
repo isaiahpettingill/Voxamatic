@@ -23,6 +23,7 @@ impl Drawing {
     pub fn reset(&mut self) {
         self.anchor = None;
         self.path.clear();
+        self.origin = [0; 3];
         self.selected.clear();
         self.pan = Vec2::ZERO;
         self.zoom = 1.;
@@ -79,6 +80,27 @@ fn polygon(vertices: &[Point], p: Point, axis: usize) -> bool {
     inside
 }
 impl Studio {
+    pub(super) fn custom_palette(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("+ Color").clicked() && !self.scene.palette.contains(&self.color) {
+                self.scene.palette.push(self.color);
+            }
+            if ui.button("Unpin").clicked() {
+                self.scene.palette.retain(|c| *c != self.color);
+            }
+            for &c in &self.scene.palette {
+                if ui
+                    .add_sized(
+                        [32., 32.],
+                        Button::new("").fill(Color32::from_rgb(c[0], c[1], c[2])),
+                    )
+                    .clicked()
+                {
+                    self.color = c;
+                }
+            }
+        });
+    }
     pub(super) fn draw_menu(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             for b in EXTRA {
@@ -87,6 +109,7 @@ impl Studio {
                     .clicked()
                 {
                     self.brush = b;
+                    self.full_model = false;
                     self.drawing.anchor = None;
                     self.drawing.path.clear();
                     self.touch.nav = Navigation::Edit;
@@ -305,5 +328,54 @@ impl Studio {
         if tool != Brush::Erase {
             a.paint.extend(points.into_iter().map(|q| (q, self.color)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn editor() -> Studio {
+        let mut scene = Scene::snake();
+        scene.assets[0].paint.clear();
+        Studio::from_scene(scene).unwrap()
+    }
+    #[test]
+    fn mirror_fill_and_undo() {
+        let mut s = editor();
+        s.drawing.mirror = [true, false, true];
+        s.paint_points([1, 3, 1], Brush::Paint);
+        s.commit(false);
+        assert_eq!(s.cache[0].len(), 4);
+        s.drawing.mirror = [false; 3];
+        s.color = PALETTE[1];
+        s.paint_points([0, 3, 0], Brush::Fill);
+        s.commit(false);
+        assert_eq!(s.cache[0].len(), 64);
+        assert_ne!(s.cache[0][&[6, 3, 6]], s.color);
+        s.history(true);
+        assert_eq!(s.cache[0].len(), 4);
+    }
+    #[test]
+    fn solid_box_and_sphere_clip_to_model() {
+        let mut s = editor();
+        s.paint_points([0; 3], Brush::Box);
+        s.paint_points([1; 3], Brush::Box);
+        assert_eq!(s.scene.assets[0].paint.len(), 8);
+        s.paint_points([7; 3], Brush::Sphere);
+        s.paint_points([7, 6, 7], Brush::Sphere);
+        assert_eq!(s.scene.assets[0].paint.len(), 12);
+        assert!(s.scene.compile().is_ok());
+    }
+    #[test]
+    fn repeat_skips_existing_tiles() {
+        let mut s = editor();
+        let before = s.scene.objects.len();
+        s.layout.repeat = [3, 2];
+        s.place_pattern([900, 0, 900]);
+        s.place_pattern([900, 0, 900]);
+        s.commit(false);
+        assert_eq!(s.scene.objects.len(), before + 6);
+        s.history(true);
+        assert_eq!(s.scene.objects.len(), before);
     }
 }

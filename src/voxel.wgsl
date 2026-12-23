@@ -44,6 +44,11 @@ struct Vertex {
 }
 @fragment fn fs(in: Vertex) -> @location(0) vec4f {
   let n=in.normal;
+  // Dither adjacent animation frames without writing depth in the gaps.
+  if in.color.a>0.2 && in.color.a<0.3 {
+    if (u32(in.clip.x) + 2u*u32(in.clip.y)) % 4u != 0u { discard; }
+    return vec4f(0.42,0.75,0.72,1.);
+  }
   if in.color.a>0.4 && in.color.a<0.6 {
     return vec4f(in.color.rgb*dot(n,vec3f(0.6,0.36,1.)),1.);
   }

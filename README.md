@@ -28,7 +28,34 @@ Open Studio in a browser. Tap **Play**, then tap the right arrow to start Snake.
 - **World** — Tap **Assets** and choose a model. Tap the grid to place it. Use **Grid** to set the height, change the snap distance, or stack on a surface. To change an existing object, tap **Select**, tap the object, then open **Details** to turn, flip, or edit it.
 - **Camera** — Choose **Orbit** and drag to rotate. In World, use **Pan** to move the view. Pinch to zoom or use the zoom buttons. **Fit** restores the original view.
 - **Voxels** — Open the menu at the top left. Select **Voxels**, then tap the brush name to choose a tool. Paint on the model or choose **Slice** and select an axis and layer. To extend a face, choose **3D**, select **Extrude**, and drag the face.
-- **Code**, **Music**, and **Project** are in the same menu. Open **Project** to import a cartridge or script. **Save** downloads the script in Code and the cartridge in World or Voxels.
+- **Code**, **Music**, and **Project** are in the same menu. Open **Project** to import a cartridge or script. **Save** downloads an editable project.
+
+## Save, recover and share
+
+**Save** in the browser downloads a `.vxproject`. Open this file in the browser or run `voxamatic MyGame.vxproject` on desktop. The ZIP contains the format identifier, scene, music, palette, objects and AssemblyScript source. Saving works with compile errors. When you edit a cartridge with no source, Studio preserves its compiled module and cover. Importing a script replaces that module on the next successful build.
+
+Use **Project → Export .vxgame** to publish a game. Keep the editable project. **Download .ts** exports only the entry script. Native directory projects keep their existing manifest and model directory.
+
+Open **Project → Projects and recovery** to start a blank model, Snake, Pier or Visual rules. Browser edits create local revisions in IndexedDB after you lift your finger. The browser keeps eight revisions per project. Open a revision as a copy to keep the original history. Private browsing, storage limits or clearing site data can remove backups. Save a file before leaving the page. The browser can cache Studio and the compiler after the first online visit. Use HTTPS or localhost.
+
+### Draw and place
+
+- On a phone, tap the brush name, then **Shapes and selection**. On desktop use **More**. For Line, Rectangle, Box, Sphere or Select, tap two points. Change layers between taps for a volume. Sphere uses a center and a point on its radius. Fill stays on one slice. Replace affects the matching color throughout the model.
+- For Lasso, trace a region and choose **Options → Close lasso**. Copy or cut the selection, then tap the destination of its minimum corner. The signed axis buttons move selected paint one voxel. Use the mirror toggles, brush radius and offset cursor for detail work. Pin colors with **+ Color**. Resize crops paint outside the new cube. Undo restores it.
+- Pinch and drag with two fingers to zoom and pan a slice. Use two fingers in 3D to orbit a model or pan the world. Rotate the phone for a split view. Onion skin shows adjacent slices and highlights neighboring animation frames.
+- Drop a PNG or VOX file on the native window, or use **Open** in the browser. Import adds one asset. PNG images up to 64 × 64 become a flat layer. Transparent pixels stay empty. VOX supports one model up to 64³ with an explicit RGBA palette. Export one slice as PNG or the composed model as VOX with up to 255 colors in **Details → Import and export**.
+- Drag a thumbnail into World or select an asset and tap the grid. Use the **Drag** handle on touch screens. **Grid** on phones and **Tools** on desktop include repeat counts along X and Z, continuous placement, fine movement, duplicate on drag, multi-select and a camera frame. The frame estimates the initial camera before script overrides.
+- In Details, assign an object name or group. Search by name, group, asset or ID. Select a group to move or duplicate its members, or turn and flip each around its own center. Lock and visibility apply to the editor. Hidden objects still run in Play.
+
+### Code and testing
+
+**Visual rules** starts with a working movement example. Choose a trigger, a body and an action. **Show source** displays the generated AssemblyScript. Editing it switches to text mode. Studio only regenerates code if the complete file still matches the rule description.
+
+**Insert** lists scene bodies and asset indices. **Complete** offers SDK functions or member names based on the prefix at the cursor. **Go to** lists functions. Import any SDK names you use from `./vox`. **Rule** inserts a conditional statement at the cursor.
+
+In Play, open **Debug** for frame interval, ticks, body and effect counts, queue depths, 16 integer watch slots and the latest 32 tagged values. Use `watch(0, player.x)` and `logValue(1, ticks())` in AssemblyScript. C and Rust use `log_value`. The browser accepts standard mapped gamepads, including the left stick. The project dashboard can swap the touch controls, change their shape or hide them.
+
+In compact **Music**, select the chip, channel and row. Tap a key to write a note and advance. **Keys** hides the keyboard. **Roll** switches to a one-octave pitch grid. Tap a pitch to set or clear it. Each row holds one note per channel. Use **Instrument** to edit the patch and **Song** to arrange patterns.
 
 ## Turn or flip a model
 
@@ -73,9 +100,9 @@ export function update(): void {
 }
 ```
 
-The first placement is `player`. For the movement example above, give it a dynamic body. Use `body(2)` for the second placement. Asset indices start at zero. See [vox.ts](sdk/vox.ts) for all the functions and [Pier](examples/pier.ts) for the physics example. Studio compiles the entry file and its `./vox` import locally. Desktop packages include the compiler. **External editor** opens the source in the system application. Set `VOXAMATIC_EDITOR` to override it.
+The original object with ID 1 is `player`. Give it a dynamic body for this example. Use `body(2)` for ID 2 or `named("gate")` for a named object. ID 0 means no match. Use unique names and ASCII for compatibility with the C helper. Legacy scenes receive IDs in placement order on load. Removing an object leaves a gap. Asset indices start at zero. See [vox.ts](sdk/vox.ts) for all the functions and [Pier](examples/pier.ts) for the physics example. Studio compiles the entry file and its `./vox` import locally. Desktop packages include the compiler. **External editor** opens the source in the system application. Set `VOXAMATIC_EDITOR` to override it.
 
-In the browser, **Save** in Code downloads `main.ts`. **Export .vxgame** builds a playable cartridge. Keep the source file for future edits. To resume, open the cartridge, stop playback, then open the matching `.ts` file. The compiler runs in a browser worker. Source stays on the device.
+To resume an editable project, open the `.vxproject` file. For older projects, open the cartridge, stop playback, then open the matching `.ts` file. The compiler runs in a browser worker. Source stays on the device.
 
 ### C and Rust
 
@@ -102,7 +129,7 @@ Only the models directory and the path to the build product are required in `man
 }
 ```
 
-Open **Project** to change title, author, and license. **Save** writes the project. **Pack .vxgame** creates a ZIP archive named `game.vxgame` using the current scene. Add a custom `cover.png` at the project root or use the automatic view of the saved camera position. In the web World and Voxels tabs, Save downloads the cartridge.
+Open **Project** to change title, author, and license. **Save** writes the project. **Pack .vxgame** creates a ZIP archive named `game.vxgame` using the current scene. Add a custom `cover.png` at the project root or use the automatic view of the saved camera position.
 
 Format 1 uses four root files. The manifest stores the metadata, numeric format version, and entry, cover and scene filenames. The loader accepts up to 32 MiB of archive data and reads members in memory.
 

@@ -10,6 +10,7 @@ fn block(n: i32, join: Join) -> Scene {
     }
     Scene {
         last_id: 0,
+        palette: vec![],
         score: Default::default(),
         assets: vec![a],
         objects: vec![Placement {

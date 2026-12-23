@@ -121,6 +121,7 @@ impl Scene {
         }
         Self {
             last_id: 0,
+            palette: vec![],
             score: crate::tracker::Score::snake(),
             assets,
             objects,

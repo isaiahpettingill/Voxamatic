@@ -4,6 +4,9 @@
 extern int vox(int,int,int,int,int,int);
 enum { UP=1, LEFT=2, DOWN=4, RIGHT=8, X=16, Y=32, A=64, B=128,
        L1=256, R1=512, START=1024, SELECT=2048 };
+static inline int named(const char *ascii){unsigned h=0;while(*ascii)h=h*31+(unsigned char)*ascii++;return vox(37,(int)h,0,0,0,0);}
+static inline void watch(int slot,int value){vox(39,slot,value,0,0,0);}
+static inline void log_value(int tag,int value){vox(38,tag,value,0,0,0);}
 static inline int held(void){return vox(0,0,0,0,0,0);}
 static inline int pressed(void){return vox(1,0,0,0,0,0);}
 static inline int ticks(void){return vox(2,0,0,0,0,0);}

@@ -226,6 +226,11 @@ impl CallbackTrait for Draw {
     }
 }
 impl Draw {
+    pub fn ghost(&mut self, first: usize) {
+        for instance in &mut self.instances[first..] {
+            instance.color[3] = 64;
+        }
+    }
     pub fn effects(&mut self, voxels: impl Iterator<Item = crate::effects::Voxel>) {
         for voxel in voxels {
             let low = std::array::from_fn(|i| voxel.at[i] as f32 - self.view.center[i]);

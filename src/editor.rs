@@ -13,8 +13,10 @@ use web_time::Instant;
 mod code;
 mod draft;
 mod drawing;
+mod exchange;
 mod music;
 mod player;
+mod rules;
 use code::{Action, Source};
 use player::Player;
 mod sculpt;
@@ -300,6 +302,10 @@ impl Studio {
         #[cfg(target_arch = "wasm32")]
         return self.save_project();
         #[cfg(not(target_arch = "wasm32"))]
+        if self.path.extension().is_some_and(|e| e == "vxproject") {
+            return self.save_portable();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(p) = &mut self.project {
             if self.source.changed() {
                 if let Err(e) = p.write_source(&self.source.saved, &self.source.text) {
@@ -359,10 +365,14 @@ impl Studio {
         crate::web::download(&bytes);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let mut file = std::fs::File::create_new(&self.path)?;
+            let target = self.path.with_extension("vxgame");
+            let mut file = std::fs::File::create_new(&target)?;
             std::io::Write::write_all(&mut file, &bytes)?;
         }
-        Ok(format!("Exported {}", self.path.display()))
+        Ok(format!(
+            "Exported {}",
+            self.path.with_extension("vxgame").display()
+        ))
     }
     pub fn tick(&self) -> u32 {
         self.game.as_ref().map_or(0, |g| g.image.tick)
@@ -438,6 +448,8 @@ impl Studio {
             self.selected = None;
             self.pull = None;
             self.asset = self.asset.min(self.cache.len() - 1);
+            self.drawing.reset();
+            self.preview_clip = None;
             self.editing = false;
         }
     }
@@ -477,16 +489,20 @@ impl Studio {
                         self.last.camera = self.scene.camera;
                         self.last.score.clone_from(&self.scene.score);
                         self.last.meta.clone_from(&self.scene.meta);
+                        self.last.palette.clone_from(&self.scene.palette);
                     }
                     self.recovery_pending = true;
                     self.status = "Edited".into();
                 }
                 Err(err) => {
                     self.scene = self.last.clone();
+                    self.layout.selected.clear();
                     self.variants.clear();
                     self.cache = self.scene.compile().unwrap();
                     self.selected = None;
                     self.asset = self.asset.min(self.cache.len() - 1);
+                    self.drawing.reset();
+                    self.preview_clip = None;
                     self.status = err.to_string();
                 }
             }
@@ -510,6 +526,30 @@ impl Studio {
             } else {
                 self.game.as_ref().and_then(Player::audio)
             };
+        }
+        if let Some(game) = &self.game {
+            ui.menu_button("Debug", |ui| {
+                let s = &game.image;
+                let dt = ui.input(|i| i.stable_dt);
+                ui.label(format!("Tick {}   {:.1} ms/frame", s.tick, dt * 1000.));
+                ui.label(format!(
+                    "{} bodies · {} visible · {} effects",
+                    s.bodies,
+                    s.models.len(),
+                    s.effects.len()
+                ));
+                ui.label(format!("Queues {:?}", s.queues));
+                ScrollArea::vertical().max_height(160.).show(ui, |ui| {
+                    section(ui, "WATCH");
+                    for (i, chunk) in s.watches.chunks(4).enumerate() {
+                        ui.monospace(format!("{:02}  {:?}", 4 * i, chunk));
+                    }
+                    section(ui, "LOG · TICK / TAG / VALUE");
+                    for row in s.trace.iter().rev() {
+                        ui.monospace(format!("{row:?}"));
+                    }
+                });
+            });
         }
         ui.menu_button("Camera", |ui| {
             ui.add(Slider::new(&mut self.follow_speed, 2.0..=22.).text("Follow speed"));
@@ -537,6 +577,12 @@ impl Studio {
                 ui.close_menu();
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.path.extension().is_some_and(|e| e == "vxproject")
+            && ui.button("Export .vxgame").clicked()
+        {
+            self.request(Action::Pack);
+        }
         section(ui, "CARTRIDGE");
         for (name, value) in [
             ("Title", &mut self.scene.meta.title),
@@ -557,6 +603,7 @@ impl Studio {
             .clicked()
         {
             self.scene.objects.clear();
+            self.layout.selected.clear();
             self.selected = None;
             self.design = false;
             self.scene.camera = [0; 3];
@@ -788,10 +835,24 @@ impl Studio {
                                 (if active { 2. } else { 1. }, edge),
                                 StrokeKind::Inside,
                             );
-                            if res.drag_started() && !self.design {
+                            let grip = if self.touch.enabled && !self.design {
+                                let rect = Rect::from_min_size(r.min, Vec2::splat(42.));
+                                p.text(
+                                    rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    "Drag",
+                                    FontId::proportional(13.),
+                                    TEAL,
+                                );
+                                ui.interact(rect, res.id.with("drag"), Sense::drag())
+                                    .drag_started()
+                            } else {
+                                false
+                            };
+                            if (grip || res.drag_started()) && !self.design {
                                 self.layout.dragging = true;
                             }
-                            if res.clicked() || (res.drag_started() && !self.design) {
+                            if grip || res.clicked() || (res.drag_started() && !self.design) {
                                 self.layout.selected.clear();
                                 self.asset = i;
                                 self.stamp_transform = Default::default();
@@ -812,6 +873,7 @@ impl Studio {
             });
         if self.design {
             section(ui, "PALETTE");
+            self.custom_palette(ui);
             swatches(ui, &mut self.color);
         } else {
             section(ui, "PLACEMENT");
@@ -842,6 +904,7 @@ impl Studio {
     fn inspector(&mut self, ui: &mut Ui) {
         if self.design {
             ui.heading("Model");
+            ui.collapsing("Import and export", |ui| self.exchange(ui));
             ui.collapsing("Drawing and selection", |ui| self.draw_menu(ui));
             ui.collapsing("Resize or crop", |ui| {
                 coords(ui, &mut self.drawing.origin);
@@ -1351,14 +1414,16 @@ impl Studio {
         // Ignore the final single-finger release after a pinch.
         if pinch.is_some() {
             self.touch.gesture = true;
-            self.pull = None;
+            if let Some(pull) = self.pull.take() {
+                pull.cancel(&mut self.scene);
+            }
             self.drag = None;
         } else if !ui.input(|i| i.any_touches() || i.pointer.any_released()) {
             self.touch.gesture = false;
         }
         let nav = if !self.touch.enabled {
             Navigation::Edit
-        } else if playing || self.touch.gesture {
+        } else if playing || self.touch.gesture || self.touch.sheet != Sheet::Canvas {
             Navigation::Orbit
         } else {
             self.touch.nav
@@ -1465,6 +1530,23 @@ impl Studio {
                     )
                     .unwrap_or(index);
                 }
+                if self.drawing.onion {
+                    let frames = &self.scene.assets[self.asset].frames;
+                    if let Some(i) = frames.iter().position(|(id, _)| *id == index) {
+                        for other in [
+                            (i + frames.len() - 1) % frames.len(),
+                            (i + 1) % frames.len(),
+                        ] {
+                            let id = frames[other].0;
+                            if id != index {
+                                let first = draw.count();
+                                self.gpu
+                                    .add(&mut draw, &self.cache[id], [0.; 3], false, false);
+                                draw.ghost(first);
+                            }
+                        }
+                    }
+                }
                 self.gpu
                     .add(&mut draw, &self.cache[index], [0.; 3], false, false);
             } else {
@@ -1481,6 +1563,13 @@ impl Studio {
                     response
                         .hover_pos()
                         .or_else(|| response.interact_pointer_pos())
+                        .or_else(|| {
+                            if self.layout.dragging {
+                                ui.input(|i| i.pointer.interact_pos())
+                            } else {
+                                None
+                            }
+                        })
                 } else {
                     None
                 };

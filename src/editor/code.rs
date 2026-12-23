@@ -25,6 +25,7 @@ pub(super) struct Source {
     error: String,
     selection: (usize, usize),
     trigger: &'static str,
+    raw: bool,
 }
 impl Source {
     pub fn starter() -> Self {
@@ -44,6 +45,7 @@ impl Source {
             error: String::new(),
             selection: (0, 0),
             trigger: "A",
+            raw: false,
         }
     }
     pub fn changed(&self) -> bool {
@@ -213,6 +215,7 @@ impl Studio {
             self.tracker.active = false;
             self.source.active = true;
             self.source.error = error;
+            self.touch.sheet = Sheet::Canvas;
         }
     }
     fn execute(&mut self, action: Action) -> anyhow::Result<()> {
@@ -223,7 +226,9 @@ impl Studio {
                 self.status = self.export()?;
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    self.saved = self.scene.clone();
+                    if !self.path.extension().is_some_and(|e| e == "vxproject") {
+                        self.saved = self.scene.clone();
+                    }
                 }
             }
         }
@@ -240,7 +245,10 @@ impl Studio {
             .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
             .next()
             .unwrap_or("");
-        let methods = before.trim_end_matches(prefix).ends_with('.');
+        let methods = before
+            .strip_suffix(prefix)
+            .unwrap_or(&before)
+            .ends_with('.');
         let mut options = Vec::new();
         for line in SDK.lines() {
             let l = line.trim();
@@ -417,6 +425,13 @@ impl Studio {
                 .show(ui, |ui| {
                     ui.label(RichText::new(&self.source.error).monospace().color(PINK));
                 });
+        }
+        if let Some(rules) = rules::parse(&self.source.text) {
+            ui.toggle_value(&mut self.source.raw, "Show source");
+            if !self.source.raw {
+                self.rules_panel(ui, rules);
+                return;
+            }
         }
         let change = if self.source.assembly() {
             self.coding_tools(ui)

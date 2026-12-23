@@ -31,6 +31,8 @@ struct State {
     pending_fx: Vec<crate::effects::Voxel>,
     view: Option<[f32; 3]>,
     world: World,
+    trace: VecDeque<[i32; 3]>,
+    watches: [i32; 16],
     limits: StoreLimits,
     held: i32,
     pressed: i32,
@@ -177,6 +179,21 @@ impl State {
                 .copied()
                 .unwrap_or(-1),
             29 => w.effects.trajectory(a, b, c) as i32,
+            38 => {
+                if self.trace.len() == 32 {
+                    self.trace.pop_front();
+                }
+                self.trace.push_back([w.tick as i32, a, b]);
+                1
+            }
+            39 => {
+                if let Some(slot) = self.watches.get_mut(a as usize) {
+                    *slot = b;
+                    1
+                } else {
+                    0
+                }
+            }
             37 => w.names.get(&a).copied().unwrap_or(0),
             30 => w.animate(a, b) as i32,
             31 => self.synth.note(a, b, c, d, e),
@@ -281,6 +298,8 @@ impl Game {
             State {
                 synth: Default::default(),
                 world: World::new(scene)?,
+                trace: Default::default(),
+                watches: [0; 16],
                 hud: vec![],
                 pending_hud: vec![],
                 pending_fx: vec![],
@@ -334,6 +353,14 @@ impl Game {
     }
     pub fn hud(&self) -> &[Glyph] {
         &self.store.data().hud
+    }
+    pub(crate) fn debug(&self) -> ([i32; 16], VecDeque<[i32; 3]>, [usize; 3]) {
+        let state = self.store.data();
+        (
+            state.watches,
+            state.trace.clone(),
+            std::array::from_fn(|i| state.queues[i].len()),
+        )
     }
     pub fn world(&self) -> &World {
         &self.store.data().world

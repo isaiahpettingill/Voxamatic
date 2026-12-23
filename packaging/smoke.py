@@ -1,4 +1,5 @@
 """Run in CI with the locally built Pages directory served on loopback."""
+from zipfile import ZipFile
 from threading import Thread
 from pathlib import Path
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -80,6 +81,24 @@ with sync_playwright() as pw:
         tap(canvas["x"]+21, 25)
         phone.wait_for_selector('canvas[data-playing="false"]',timeout=8000)
         phone.wait_for_selector("#pad", state="hidden")
+        phone.set_viewport_size({"width": 390, "height": 844})
+        phone.wait_for_function("document.querySelector('#studio').width === 780")
+        with phone.expect_download() as saved:
+            tap(196, 24)
+        assert saved.value.suggested_filename.endswith(".vxproject")
+        with ZipFile(saved.value.path()) as project:
+            assert project.read("main.ts").decode() == Path("examples/snake.ts").read_text()
+            assert b'"last_id"' in project.read("scene.json")
+        phone.wait_for_selector('#studio[data-backup]')
+        phone.evaluate("vxDashboard()")
+        phone.locator("summary").first.click()
+        phone.locator("details button").first.click()
+        phone.wait_for_selector("#projects",state="hidden")
+        phone.evaluate("vxDashboard()")
+        phone.locator('[data-template="rules"]').click()
+        phone.wait_for_timeout(600)
+        tap(350,24)
+        phone.wait_for_selector('#studio[data-playing="true"][data-build="ok"]',timeout=30000)
         phone.close()
 
     try:

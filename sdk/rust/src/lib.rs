@@ -179,3 +179,20 @@ pub fn music(track: i32, repeat: bool) -> bool {
 pub fn sfx(instrument: i32, note: i32, channel: i32, ticks: i32, level: i32) -> bool {
     unsafe { vox(36, instrument, note, channel, ticks, level) != 0 }
 }
+
+pub fn named(name: &str) -> i32 {
+    let key = name
+        .encode_utf16()
+        .fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32));
+    unsafe { vox(37, key, 0, 0, 0, 0) }
+}
+pub fn log_value(tag: i32, value: i32) {
+    unsafe {
+        vox(38, tag, value, 0, 0, 0);
+    }
+}
+pub fn watch(slot: i32, value: i32) {
+    unsafe {
+        vox(39, slot, value, 0, 0, 0);
+    }
+}

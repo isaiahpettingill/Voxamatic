@@ -107,6 +107,11 @@ pub(super) struct Pull {
     amount: i32,
 }
 impl Pull {
+    pub(super) fn cancel(self, scene: &mut Scene) {
+        if let Some(a) = scene.assets.get_mut(self.asset) {
+            a.paint = self.original;
+        }
+    }
     fn apply(&mut self, a: &mut Asset, amount: i32) {
         if amount == self.amount {
             return;
@@ -172,14 +177,13 @@ impl Studio {
         let a = &mut self.scene.assets[self.asset];
         let cells = &self.cache[self.asset];
         match tool {
-            Brush::Erase => a.brush(p, None),
             Brush::Pick => {
                 if let Some(c) = cells.get(&p) {
                     self.color = *c;
                     self.brush = Brush::Paint;
                 }
             }
-            _ if !matches!(tool, Brush::Depth | Brush::Extrude) => unreachable!(),
+
             _ => {
                 let f = Face {
                     cell: p,
@@ -266,7 +270,13 @@ impl Studio {
                 return;
             }
             if let Some(pos) = res.interact_pointer_pos() {
-                let delta = pos - pull.start;
+                let delta = pos
+                    - pull.start
+                    - if self.touch.enabled && self.drawing.offset {
+                        vec2(0., 44.)
+                    } else {
+                        Vec2::ZERO
+                    };
                 let amount = if delta.length() < 3. {
                     self.depth
                 } else {
@@ -337,7 +347,10 @@ impl Studio {
             let p = std::array::from_fn(|i| (o[i] + t * e[i]).floor() as i32);
             if inside(p, n) {
                 canvas.bounds(p, 1, TEAL);
-                if res.clicked() || res.dragged_by(PointerButton::Primary) {
+                if res.clicked()
+                    || (matches!(self.brush, Brush::Paint | Brush::Add | Brush::Depth)
+                        && res.dragged_by(PointerButton::Primary))
+                {
                     self.edit_slice(p, false, true);
                 }
             }

@@ -2,7 +2,8 @@
 export function installProjects({new_project,load_project,download,discard,canvas}) {
   const dialog=document.querySelector("#projects");
   const list=dialog.querySelector("section");
-  let current=crypto.randomUUID(), dbPromise;
+  const projectID=()=>crypto.randomUUID?.()??Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+  let current=projectID(), dbPromise;
   const database=()=>dbPromise??=new Promise((resolve,reject)=>{
     const request=indexedDB.open("voxamatic-studio",1);
     request.onupgradeneeded=()=>{
@@ -19,7 +20,7 @@ export function installProjects({new_project,load_project,download,discard,canva
     out.onclick=()=>out.hidden=true;
   };
   const unavailable=e=>window.vxWarn("Local backup failed. Download your project. "+e);
-  function switchProject(id=crypto.randomUUID()){
+  function switchProject(id=projectID()){
     current=id;
     dialog.close();
     canvas.focus();
@@ -34,12 +35,12 @@ export function installProjects({new_project,load_project,download,discard,canva
     tx.onabort=()=>unavailable(tx.error);
     tx.oncomplete=()=>canvas.dataset.backup=String(entry.time);
   }
-  window.vxSaveDraft=(view,title,manual)=>{
+  window.vxSaveDraft=(view,title,manual,icon)=>{
     // The WASM view expires when the host call returns.
     const data=view.slice();
     title=title.trim()||"Untitled";
     if(manual)download(data,title.replace(/[^a-z0-9_-]/gi,"_").slice(0,80)+".vxproject","application/zip");
-    store({project:current,title,time:Date.now(),data}).catch(unavailable);
+    store({project:current,title,time:Date.now(),data,icon:icon.slice()}).catch(unavailable);
   };
   dialog.querySelector("[value=close]").onclick=()=>dialog.close();
   dialog.querySelector("[value=open]").onclick=()=>{dialog.close();window.openVx()};
@@ -70,6 +71,12 @@ export function installProjects({new_project,load_project,download,discard,canva
           card=document.createElement("details");
           const summary=document.createElement("summary");
           summary.textContent=title+"  ·  "+new Date(time).toLocaleString();
+          if(c.value.icon){
+            const icon=document.createElement("canvas");
+            icon.width=icon.height=Math.sqrt(c.value.icon.length/4);
+            icon.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(c.value.icon),icon.width),0,0);
+            summary.prepend(icon);
+          }
           card.append(summary);
           list.append(card);
           seen.set(project,card);

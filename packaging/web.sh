@@ -16,4 +16,5 @@ sed -i "s|compiler.js\"|compiler.js?v=$rev\"|g" target/site/index.html
 sed -i "s|voxamatic.js\"|voxamatic.js?v=$rev\"|g" target/site/index.html
 sed -i "s|voxamatic_bg.wasm'|voxamatic_bg.wasm?v=$rev'|g" target/site/voxamatic.js
 
+sed -i "s|projects.js\"|projects.js?v=$rev\"|g" target/site/index.html
 sed -i "s/BUILD_HASH/$rev/g" target/site/offline.js

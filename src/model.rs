@@ -181,6 +181,8 @@ pub struct Placement {
 pub struct Scene {
     #[serde(default)]
     pub last_id: i32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palette: Vec<Color>,
     #[serde(default)]
     pub score: crate::tracker::Score,
     #[serde(default)]
@@ -397,6 +399,7 @@ impl Scene {
         }
         Self {
             last_id: 0,
+            palette: vec![],
             score: Default::default(),
             assets: vec![bot, crate_box, deck, tower],
             objects,
