@@ -53,7 +53,7 @@ impl Studio {
             } else {
                 "World"
             };
-            ui.menu_button(format!("{current} ↓"), |ui| {
+            ui.menu_button(format!("{current} ..."), |ui| {
                 ui.set_min_width(140.);
                 for name in ["World", "Voxels", "Code", "Music", "Project"] {
                     if name == "Code" && !self.source.available() {
@@ -156,7 +156,7 @@ impl Studio {
         });
         ui.horizontal(|ui| {
             if self.design {
-                ui.menu_button(format!("{:?} ↓", self.brush), |ui| {
+                ui.menu_button(format!("{:?} ...", self.brush), |ui| {
                     for b in [
                         Brush::Paint,
                         Brush::Add,
