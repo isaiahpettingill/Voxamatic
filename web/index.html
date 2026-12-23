@@ -12,6 +12,10 @@ body{box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-
 canvas,#pad{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #pad{display:none;--key:clamp(40px,min(14vw,9dvh),68px);background:#1f2231}
 #pad button{font:bold 17px system-ui;color:#edeff7;border:1px solid #555c7b;background:#393d54;border-radius:14px;padding:0}
+#pad button[aria-label]::after{content:"";display:block;margin:auto;width:15px;height:13px;background:currentColor;clip-path:polygon(50% 0,100% 100%,0 100%)}
+#pad button[aria-label=Left]::after{transform:rotate(-90deg)}
+#pad button[aria-label=Right]::after{transform:rotate(90deg)}
+#pad button[aria-label=Down]::after{transform:rotate(180deg)}
 #pad button.active{background:#61e0c2;color:#1f2231}
 .cluster{display:grid;grid-template:repeat(4,var(--key))/repeat(3,var(--key));gap:2px}
 .cluster button:last-child{grid-column:2}
@@ -43,9 +47,9 @@ canvas,#pad{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-
 <main><canvas id="studio"></canvas></main>
 <div id="pad" aria-label="Game controls">
  <div class="cluster">
-  <button data-bit="8">L1</button><button data-bit="0" aria-label="Up">▲</button>
-  <button data-bit="1" aria-label="Left">◀︎</button><button data-bit="3" aria-label="Right">▶︎</button>
-  <button data-bit="2" aria-label="Down">▼</button>
+  <button data-bit="8">L1</button><button data-bit="0" aria-label="Up"></button>
+  <button data-bit="1" aria-label="Left"></button><button data-bit="3" aria-label="Right"></button>
+  <button data-bit="2" aria-label="Down"></button>
  </div>
  <div class="system"><button data-bit="11">Select</button><button data-bit="10">Start</button></div>
  <div class="cluster">
