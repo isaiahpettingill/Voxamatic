@@ -14,6 +14,7 @@ pub(super) enum Sheet {
     Assets,
     Details,
     Colors,
+    Tools,
     Guide,
     Project,
 }
@@ -109,6 +110,7 @@ impl Studio {
     }
 
     fn touch_tools(&mut self, ui: &mut Ui) {
+        let mut more = false;
         let t = &mut self.touch;
         ui.horizontal(|ui| {
             if ui.button("Assets").clicked() {
@@ -140,6 +142,7 @@ impl Studio {
             } else {
                 ui.menu_button("Grid", |ui| {
                     ui.checkbox(&mut self.grid, "Show grid");
+                    self.layout.controls(ui);
                     ui.checkbox(&mut t.surface, "Stack on surface");
                     ui.add(
                         DragValue::new(&mut self.snap)
@@ -157,22 +160,31 @@ impl Studio {
         ui.horizontal(|ui| {
             if self.design {
                 ui.menu_button(format!("{:?} ...", self.brush), |ui| {
-                    for b in [
-                        Brush::Paint,
-                        Brush::Add,
-                        Brush::Erase,
-                        Brush::Pick,
-                        Brush::Depth,
-                        Brush::Extrude,
-                    ] {
-                        if ui
-                            .selectable_value(&mut self.brush, b, format!("{b:?}"))
-                            .clicked()
-                        {
-                            t.nav = Navigation::Edit;
-                            ui.close_menu();
+                    ui.horizontal_wrapped(|ui| {
+                        for b in [
+                            Brush::Paint,
+                            Brush::Add,
+                            Brush::Erase,
+                            Brush::Pick,
+                            Brush::Depth,
+                            Brush::Extrude,
+                        ] {
+                            if ui
+                                .selectable_value(&mut self.brush, b, format!("{b:?}"))
+                                .clicked()
+                            {
+                                self.drawing.anchor = None;
+                                self.drawing.path.clear();
+                                t.nav = Navigation::Edit;
+                                ui.close_menu();
+                            }
                         }
+                    });
+                    if ui.button("Shapes and selection ...").clicked() {
+                        more = true;
+                        ui.close_menu();
                     }
+                    self.drawing.options(ui);
                 });
                 if t.slice {
                     if matches!(self.brush, Brush::Depth | Brush::Extrude) {
@@ -185,11 +197,24 @@ impl Studio {
                             ui.selectable_value(&mut self.alignment, i, label);
                         }
                     } else {
-                        ui.label(if self.brush == Brush::Pick {
-                            "Tap to sample a color"
+                        if drawing::EXTRA.contains(&self.brush) {
+                            if ui.button("Options").clicked() {
+                                more = true;
+                            }
+                            ui.label(match self.brush {
+                                Brush::Lasso => "Trace, then close",
+                                Brush::Paste => "Tap to paste",
+                                Brush::Fill | Brush::Replace => "Tap a color",
+                                _ if self.drawing.anchor.is_some() => "Tap end",
+                                _ => "Tap start",
+                            });
                         } else {
-                            "Drag to draw on this layer"
-                        });
+                            ui.label(if self.brush == Brush::Pick {
+                                "Tap to sample a color"
+                            } else {
+                                "Drag to draw on this layer"
+                            });
+                        }
                     }
                     return;
                 }
@@ -233,6 +258,9 @@ impl Studio {
                 };
             }
         });
+        if more {
+            self.touch.sheet = Sheet::Tools;
+        }
     }
 
     fn touch_sheet(&mut self, ui: &mut Ui) {
@@ -252,7 +280,24 @@ impl Studio {
                     self.inspector(ui)
                 }
                 Sheet::Guide => self.guide(ui),
+                Sheet::Tools => {
+                    let before = self.brush;
+                    self.draw_menu(ui);
+                    if self.brush != before {
+                        self.touch.sheet = Sheet::Canvas;
+                    }
+                }
                 Sheet::Colors => {
+                    ui.horizontal_wrapped(|ui| {
+                        for &c in &self.drawing.recent {
+                            if ui
+                                .add(Button::new("   ").fill(Color32::from_rgb(c[0], c[1], c[2])))
+                                .clicked()
+                            {
+                                self.color = c;
+                            }
+                        }
+                    });
                     ui.heading("Paint color");
                     swatches(ui, &mut self.color);
                 }
@@ -298,7 +343,14 @@ impl Studio {
                     self.depth = self.depth.clamp(1, n);
                     self.touch_tools(ui);
                     if self.design && self.touch.slice {
-                        self.slice(ui);
+                        if ui.available_width() > 600. {
+                            ui.columns(2, |cols| {
+                                self.slice(&mut cols[0]);
+                                self.viewport(&mut cols[1], true);
+                            });
+                        } else {
+                            self.slice(ui);
+                        }
                         if ui.available_height() > 184. {
                             section(ui, "PALETTE");
                             swatches(ui, &mut self.color);

@@ -12,6 +12,7 @@ use web_time::Instant;
 
 mod code;
 mod draft;
+mod drawing;
 mod music;
 mod player;
 use code::{Action, Source};
@@ -21,6 +22,7 @@ use sculpt::Brush;
 mod skin;
 mod tools;
 mod touch;
+mod world;
 use skin::*;
 use touch::{Navigation, Sheet};
 const TEAL: Color32 = Color32::from_rgb(97, 224, 194);
@@ -107,6 +109,8 @@ pub struct Studio {
     touch: touch::Touch,
     grid: bool,
     brush: Brush,
+    drawing: drawing::Drawing,
+    layout: world::LayoutTools,
     depth: i32,
     alignment: i32,
     pull: Option<sculpt::Pull>,
@@ -212,6 +216,11 @@ impl Studio {
             touch: Default::default(),
             grid: true,
             brush: Brush::Paint,
+            drawing: Default::default(),
+            layout: world::LayoutTools {
+                repeat: [1, 1],
+                ..Default::default()
+            },
             depth: 1,
             alignment: 1,
             pull: None,
@@ -420,6 +429,8 @@ impl Studio {
         if let Some(s) = from.pop() {
             to.push(std::mem::replace(&mut self.scene, s));
             self.tracker.stop();
+            self.drawing.reset();
+            self.layout.selected.clear();
             self.recovery_pending = true;
             self.last = self.scene.clone();
             self.variants.clear();
@@ -724,7 +735,14 @@ impl Studio {
                             {
                                 *slot = None;
                             }
-                            let (r, res) = ui.allocate_exact_size(vec2(w, 109.), Sense::click());
+                            let (r, res) = ui.allocate_exact_size(
+                                vec2(w, 109.),
+                                if self.touch.enabled {
+                                    Sense::click()
+                                } else {
+                                    Sense::click_and_drag()
+                                },
+                            );
                             if !ui.is_rect_visible(r) {
                                 continue;
                             }
@@ -770,7 +788,11 @@ impl Studio {
                                 (if active { 2. } else { 1. }, edge),
                                 StrokeKind::Inside,
                             );
-                            if res.clicked() {
+                            if res.drag_started() && !self.design {
+                                self.layout.dragging = true;
+                            }
+                            if res.clicked() || (res.drag_started() && !self.design) {
+                                self.layout.selected.clear();
                                 self.asset = i;
                                 self.stamp_transform = Default::default();
                                 self.offset = [0; 3];
@@ -820,6 +842,29 @@ impl Studio {
     fn inspector(&mut self, ui: &mut Ui) {
         if self.design {
             ui.heading("Model");
+            ui.collapsing("Drawing and selection", |ui| self.draw_menu(ui));
+            ui.collapsing("Resize or crop", |ui| {
+                coords(ui, &mut self.drawing.origin);
+                ui.label("New cube starts at these coordinates. Outside paint is cropped.");
+                ui.horizontal_wrapped(|ui| {
+                    for n in SIZES {
+                        if ui.button(format!("{n}³")).clicked() {
+                            let a = &mut self.scene.assets[self.asset];
+                            let offset = self.drawing.origin;
+                            a.paint.retain_mut(|(p, _)| {
+                                *p = std::array::from_fn(|i| p[i].saturating_sub(offset[i]));
+                                inside(*p, n)
+                            });
+                            for part in &mut a.parts {
+                                part.at =
+                                    std::array::from_fn(|i| part.at[i].saturating_sub(offset[i]));
+                            }
+                            a.size = n;
+                            self.drawing.reset();
+                        }
+                    }
+                });
+            });
             let a = &mut self.scene.assets[self.asset];
             ui.text_edit_singleline(&mut a.name);
             section(ui, "DEFAULT JOIN");
@@ -928,44 +973,50 @@ impl Studio {
         } else {
             ui.heading("Inspector");
             if let Some(i) = self.selected {
-                let o = &mut self.scene.objects[i];
-                ui.colored_label(
-                    GOLD,
-                    format!("{}   #{}", self.scene.assets[o.asset].name, o.info.id),
-                );
-                section(ui, "POSITION");
-                coords(ui, &mut o.at);
-                ui.horizontal(|ui| {
-                    if ui.button("Focus").clicked() {
-                        self.world_view.center =
-                            o.at.map(|v| v as f32 + self.scene.assets[o.asset].size as f32 / 2.);
-                    }
-                    if ui.button("Edit voxels").clicked() {
-                        self.asset = o.asset;
-                        self.touch.sheet = Sheet::Canvas;
-                        self.touch.nav = Navigation::Edit;
-                        self.design = true;
-                    }
-                });
-                section(ui, "TRANSFORM");
-                transform_controls(ui, &mut o.transform);
-                section(ui, "PHYSICS");
-                ui.checkbox(&mut o.dynamic, "Dynamic body");
-                material(ui, &mut o.join);
-                ui.horizontal(|ui| {
-                    if ui.button("Duplicate").clicked() {
-                        let mut copy = self.scene.objects[i].clone();
-                        copy.info.id = 0;
-                        copy.info.name.clear();
-                        copy.at[0] = copy.at[0].saturating_add(self.snap);
-                        self.selected = Some(self.scene.objects.len());
-                        self.scene.objects.push(copy);
-                        self.stamp = false;
-                    }
-                    if ui.button(RichText::new("Remove").color(PINK)).clicked() {
-                        self.scene.objects.remove(i);
-                        self.selected = None;
-                    }
+                self.batch_controls(ui, i);
+                let locked = self.scene.objects[i].info.locked;
+                ui.add_enabled_ui(!locked, |ui| {
+                    let o = &mut self.scene.objects[i];
+                    ui.colored_label(
+                        GOLD,
+                        format!("{}   #{}", self.scene.assets[o.asset].name, o.info.id),
+                    );
+                    section(ui, "POSITION");
+                    coords(ui, &mut o.at);
+                    ui.horizontal(|ui| {
+                        if ui.button("Focus").clicked() {
+                            self.world_view.center = o
+                                .at
+                                .map(|v| v as f32 + self.scene.assets[o.asset].size as f32 / 2.);
+                        }
+                        if ui.button("Edit voxels").clicked() {
+                            self.asset = o.asset;
+                            self.touch.sheet = Sheet::Canvas;
+                            self.touch.nav = Navigation::Edit;
+                            self.design = true;
+                        }
+                    });
+                    section(ui, "TRANSFORM");
+                    transform_controls(ui, &mut o.transform);
+                    section(ui, "PHYSICS");
+                    ui.checkbox(&mut o.dynamic, "Dynamic body");
+                    material(ui, &mut o.join);
+                    ui.horizontal(|ui| {
+                        if ui.button("Duplicate").clicked() {
+                            let mut copy = self.scene.objects[i].clone();
+                            copy.info.id = 0;
+                            copy.info.name.clear();
+                            copy.at[0] = copy.at[0].saturating_add(self.snap);
+                            self.selected = Some(self.scene.objects.len());
+                            self.scene.objects.push(copy);
+                            self.stamp = false;
+                        }
+                        if ui.button(RichText::new("Remove").color(PINK)).clicked() {
+                            self.layout.selected.clear();
+                            self.scene.objects.remove(i);
+                            self.selected = None;
+                        }
+                    });
                 });
             } else {
                 ui.label(if self.stamp {
@@ -975,9 +1026,23 @@ impl Studio {
                 });
             }
             section(ui, &format!("SCENE   /   {}", self.scene.objects.len()));
+            ui.add(
+                TextEdit::singleline(&mut self.layout.search)
+                    .hint_text("Search name, group, ID, asset"),
+            );
+            let search = self.layout.search.to_lowercase();
             let mut groups = vec![vec![]; self.scene.assets.len()];
             for (i, o) in self.scene.objects.iter().enumerate() {
-                groups[o.asset].push(i);
+                if search.is_empty()
+                    || format!(
+                        "{} {} {} {}",
+                        o.info.id, o.info.name, o.info.group, self.scene.assets[o.asset].name
+                    )
+                    .to_lowercase()
+                    .contains(&search)
+                {
+                    groups[o.asset].push(i);
+                }
             }
             for (asset, ids) in groups.into_iter().enumerate() {
                 if ids.is_empty() {
@@ -995,7 +1060,9 @@ impl Studio {
                             let o = &self.scene.objects[i];
                             if ui
                                 .selectable_label(
-                                    self.selected == Some(i),
+                                    self.selected == Some(i)
+                                        || (self.layout.multi
+                                            && self.layout.selected.contains(&o.info.id)),
                                     RichText::new(format!(
                                         "#{:02} {} {:?}",
                                         o.info.id, o.info.name, o.at
@@ -1004,12 +1071,11 @@ impl Studio {
                                 )
                                 .clicked()
                             {
-                                self.selected = Some(i);
                                 self.stamp = false;
-                                self.asset = asset;
                                 self.world_view.center = o
                                     .at
                                     .map(|v| v as f32 + self.scene.assets[asset].size as f32 / 2.);
+                                self.pick_object(Some(i));
                             }
                         }
                     });
@@ -1109,7 +1175,33 @@ impl Studio {
             .min(ui.available_height() - if strip { 146. } else { 30. })
             .max(1.);
         let (rect, res) = ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
-        let step = side / n as f32;
+        let d = &mut self.drawing;
+        let pinch = ui
+            .input(|i| i.multi_touch())
+            .filter(|g| rect.contains(g.start_pos));
+        d.zoom = d.zoom.max(1.);
+        if let Some(g) = pinch {
+            d.pinch = true;
+            if g.zoom_delta.is_finite() {
+                d.zoom = (d.zoom * g.zoom_delta).clamp(1., 12.);
+            }
+            d.pan += g.translation_delta;
+        } else if !ui.input(|i| i.any_touches() || i.pointer.any_released()) {
+            d.pinch = false;
+        }
+        if res.hovered() {
+            d.zoom =
+                (d.zoom * (ui.input(|i| i.smooth_scroll_delta.y) * 0.003).exp()).clamp(1., 12.);
+        }
+        if res.dragged_by(PointerButton::Middle) {
+            d.pan += res.drag_delta();
+        }
+        let range = Vec2::splat(side * (d.zoom - 1.) / 2.);
+        d.pan = d.pan.clamp(-range, range);
+        let step = side * d.zoom / n as f32;
+        let base = rect.min - range + d.pan;
+        let painter = ui.painter().with_clip_rect(rect);
+        let d = &self.drawing;
         let point = |u, v| match self.axis {
             0 => [self.layer, n - 1 - v, u],
             1 => [u, self.layer, v],
@@ -1117,10 +1209,11 @@ impl Studio {
         };
         for u in 0..n {
             for v in 0..n {
-                let square = Rect::from_min_size(
-                    rect.min + vec2(u as f32, v as f32) * step,
-                    Vec2::splat(step),
-                );
+                let square =
+                    Rect::from_min_size(base + vec2(u as f32, v as f32) * step, Vec2::splat(step));
+                if !rect.intersects(square) {
+                    continue;
+                }
                 let color = if let Some(&[r, g, b]) = self.cache[self.asset].get(&point(u, v)) {
                     Color32::from_rgb(r, g, b)
                 } else if (u + v) % 2 == 0 {
@@ -1128,11 +1221,28 @@ impl Studio {
                 } else {
                     PANEL
                 };
-                ui.painter().rect_filled(square.shrink(0.35), 0., color);
+                painter.rect_filled(square.shrink(0.35), 0., color);
+                let p = point(u, v);
+                if d.onion && !self.cache[self.asset].contains_key(&p) {
+                    for k in [-1, 1] {
+                        let mut q = p;
+                        q[self.axis] += k;
+                        if let Some(&[r, g, b]) = self.cache[self.asset].get(&q) {
+                            painter.rect_filled(
+                                square.shrink(1.),
+                                0.,
+                                Color32::from_rgba_unmultiplied(r, g, b, 76),
+                            );
+                        }
+                    }
+                }
+                if d.selected.contains(&p) || d.anchor == Some(p) || d.path.contains(&p) {
+                    painter.rect_stroke(square, 0., (2., GOLD), StrokeKind::Inside);
+                }
                 if self.brush == Brush::Depth && step >= 16. {
                     let count = self.thickness(point(u, v));
                     if count > 0 {
-                        ui.painter().text(
+                        painter.text(
                             square.center(),
                             Align2::CENTER_CENTER,
                             count,
@@ -1151,22 +1261,62 @@ impl Studio {
         if let Some(cursor) = res
             .hover_pos()
             .or_else(|| res.interact_pointer_pos())
-            .filter(|p| rect.contains(*p))
+            .map(|p| {
+                if self.touch.enabled && d.offset {
+                    p - vec2(0., 44.)
+                } else {
+                    p
+                }
+            })
+            .filter(|p| !d.pinch && rect.contains(*p))
         {
-            let delta = (cursor - rect.min) / step;
+            let delta = (cursor - base) / step;
             let (x, y) = (delta.x as i32, delta.y as i32);
             let p = point(x, y);
             if inside(p, n) {
-                let square = Rect::from_min_size(
-                    rect.min + vec2(x as f32, y as f32) * step,
-                    Vec2::splat(step),
-                );
+                let square =
+                    Rect::from_min_size(base + vec2(x as f32, y as f32) * step, Vec2::splat(step));
                 ui.painter()
                     .rect_stroke(square, 0., (1., TEAL), StrokeKind::Inside);
+                if self.touch.enabled && res.is_pointer_button_down_on() {
+                    let c = cursor
+                        + vec2(
+                            if cursor.x > rect.center().x {
+                                -52.
+                            } else {
+                                52.
+                            },
+                            -40.,
+                        );
+                    ui.painter().circle_filled(c, 30., BASE);
+                    for u in -1..=1 {
+                        for v in -1..=1 {
+                            let px = c + vec2(u as f32, v as f32) * 14.;
+                            let [r, g, b] = self.cache[self.asset]
+                                .get(&point(x + u, y + v))
+                                .copied()
+                                .unwrap_or([57, 61, 84]);
+                            ui.painter().rect_filled(
+                                Rect::from_center_size(px, Vec2::splat(13.)),
+                                1.,
+                                Color32::from_rgb(r, g, b),
+                            );
+                        }
+                    }
+                    ui.painter().rect_stroke(
+                        Rect::from_center_size(c, Vec2::splat(14.)),
+                        1.,
+                        (2., TEAL),
+                        StrokeKind::Inside,
+                    );
+                }
                 let erase = res.secondary_clicked() || res.dragged_by(PointerButton::Secondary);
                 if erase
                     || res.clicked()
-                    || (self.brush != Brush::Extrude && res.dragged_by(PointerButton::Primary))
+                    || (matches!(
+                        self.brush,
+                        Brush::Paint | Brush::Add | Brush::Erase | Brush::Depth | Brush::Lasso
+                    ) && res.dragged_by(PointerButton::Primary))
                 {
                     self.edit_slice(p, erase, ui.input(|i| i.modifiers.shift));
                 }
@@ -1222,6 +1372,19 @@ impl Studio {
         };
         {
             if let Some(g) = pinch {
+                v.yaw += g.rotation_delta;
+                if model || playing || self.touch.nav == Navigation::Orbit {
+                    v.yaw += g.translation_delta.x * 0.012;
+                    v.pitch = (v.pitch + g.translation_delta.y * 0.01)
+                        .clamp(if model { -1.55 } else { 0.12 }, 1.55);
+                } else {
+                    let delta = g.translation_delta / scale;
+                    v.center = v.plane(
+                        W as f32 * 0.5 - delta.x,
+                        H as f32 * 0.5 - delta.y,
+                        v.center[1],
+                    );
+                }
                 if g.zoom_delta.is_finite() {
                     v.zoom = (v.zoom * g.zoom_delta).clamp(1., 12.);
                 }
@@ -1324,6 +1487,9 @@ impl Studio {
                 let mut best = f32::NEG_INFINITY;
                 let mut selected = None;
                 for (i, o) in self.scene.objects.iter().enumerate() {
+                    if o.info.hidden {
+                        continue;
+                    }
                     let start = draw.count();
                     self.gpu.add(
                         &mut draw,
@@ -1334,7 +1500,8 @@ impl Studio {
                                     .orient(&self.cache[o.asset], self.scene.assets[o.asset].size)
                             }),
                         o.at.map(|v| v as f32),
-                        self.selected == Some(i),
+                        self.selected == Some(i)
+                            || (self.layout.multi && self.layout.selected.contains(&o.info.id)),
                         o.dynamic,
                     );
                     if let Some(cursor) = ray {
@@ -1347,15 +1514,30 @@ impl Studio {
                     }
                 }
                 if pick && self.drag.is_none() {
-                    self.selected = selected;
-                    if let Some(i) = selected {
-                        self.asset = self.scene.objects[i].asset;
-                    }
+                    self.pick_object(selected);
+                }
+                if self.layout.preview {
+                    let c = canvas.project(self.scene.camera.map(|x| x as f32));
+                    canvas.painter.rect_stroke(
+                        Rect::from_center_size(
+                            c,
+                            vec2(W as f32, H as f32) * scale * view.zoom / 4.6,
+                        ),
+                        0.,
+                        (2., GOLD),
+                        StrokeKind::Inside,
+                    );
                 }
                 if self.stamp && nav == Navigation::Edit {
-                    if let Some(cursor) = response
-                        .hover_pos()
+                    let dragged = self
+                        .layout
+                        .dragging
+                        .then(|| ui.input(|i| i.pointer.interact_pos()))
+                        .flatten();
+                    if let Some(cursor) = dragged
+                        .or_else(|| response.hover_pos())
                         .or_else(|| response.interact_pointer_pos())
+                        .filter(|p| rect.contains(*p))
                     {
                         let d = (cursor - rect.center()) / scale;
                         let height = if surface && best.is_finite() {
@@ -1389,17 +1571,12 @@ impl Studio {
                                 true,
                                 false,
                             );
-                            if response.clicked() {
-                                self.selected = Some(self.scene.objects.len());
-                                self.scene.objects.push(Placement {
-                                    info: Default::default(),
-                                    transform: self.stamp_transform,
-                                    asset: self.asset,
-                                    at,
-                                    dynamic: self.dynamic,
-                                    join: self.scene.assets[self.asset].join,
-                                });
-                            }
+                        }
+                        if response.clicked()
+                            || (dragged.is_some() && ui.input(|i| i.pointer.primary_released()))
+                            || (self.layout.paint && response.dragged_by(PointerButton::Primary))
+                        {
+                            self.place_pattern(at);
                         }
                         preview = Some((at, valid));
                     }
@@ -1542,6 +1719,7 @@ impl Studio {
                             }
                         }
                         ui.separator();
+                        ui.menu_button("More", |ui| self.draw_menu(ui));
                         ui.checkbox(&mut self.show_slice, "Plane");
                         ui.toggle_value(&mut self.full_model, "3D only");
                     });
@@ -1597,6 +1775,7 @@ impl Studio {
                             ui.add(DragValue::new(&mut self.plane).prefix("Y  "))
                                 .on_hover_text("Height of placement plane");
                             ui.checkbox(&mut self.grid, "Grid");
+                            ui.menu_button("Tools", |ui| self.layout.controls(ui));
                             if ui.button("Reset view").clicked() {
                                 self.world_view = View {
                                     center: self.scene.camera.map(|v| v as f32),
@@ -1616,6 +1795,10 @@ impl Studio {
             self.styled = true;
         }
         self.poll_build(ctx);
+        if self.asset != self.drawing.model {
+            self.drawing.reset();
+            self.drawing.model = self.asset;
+        }
         if !self.playing()
             && !self.source.active
             && !self.tracker.active
@@ -1639,6 +1822,9 @@ impl Studio {
             self.touch_ui(ctx);
         } else {
             self.desktop_ui(ctx);
+        }
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            self.layout.dragging = false;
         }
         if self.close_prompt {
             egui::Modal::new(Id::new("exit")).show(ctx, |ui| {

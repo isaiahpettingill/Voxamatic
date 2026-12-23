@@ -15,6 +15,8 @@ fn pitch(key: u8) -> String {
 pub(super) struct Tracker {
     pub active: bool,
     page: usize,
+    keys: bool,
+    roll: bool,
     synth: crate::audio::Synth,
     output: Option<crate::audio::Output>,
     running: bool,
@@ -39,6 +41,7 @@ impl Tracker {
                 level: 9,
             }),
             channel: 5,
+            keys: true,
             follow: true,
             ..Default::default()
         }
@@ -328,6 +331,216 @@ impl Tracker {
     }
 }
 impl Tracker {
+    // Portrait shows one chip. Landscape reserves the right side for note entry.
+    fn compact_pattern(&mut self, ui: &mut Ui, s: &mut Score, pattern: usize, head: Option<usize>) {
+        let len = s.patterns[pattern].len();
+        self.row = self.row.min(len - 1);
+        let wide = ui.available_width() > 570.;
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button(if self.running { "Stop" } else { "Listen" })
+                .clicked()
+            {
+                self.toggle(s);
+            }
+            ui.toggle_value(&mut self.roll, "Roll");
+            ui.toggle_value(&mut self.keys, "Keys");
+            ui.menu_button(format!("Chip {}", self.channel / 4 + 1), |ui| {
+                for i in 0..4 {
+                    if ui
+                        .selectable_label(i == self.channel / 4, format!("Chip {}", i + 1))
+                        .clicked()
+                    {
+                        self.channel = i * 4 + self.channel % 4;
+                        ui.close_menu();
+                    }
+                }
+                ui.checkbox(&mut self.follow, "Follow");
+                if ui
+                    .checkbox(&mut self.loop_pattern, "Loop pattern")
+                    .changed()
+                    && self.running
+                {
+                    self.publish(s);
+                    self.synth.1.play(self.song as i32, true);
+                }
+                if ui.button("Mute channel").clicked() {
+                    self.muted ^= 1 << self.channel;
+                }
+                if ui.button("Solo channel").clicked() {
+                    self.solo = (self.solo != Some(self.channel)).then_some(self.channel);
+                }
+            });
+            if ui.button("Clear").clicked() {
+                s.patterns[pattern][self.row][self.channel] = None;
+            }
+        });
+        self.synth.1.mute.store(
+            self.solo.map_or(self.muted, |ch| !(1 << ch)),
+            Ordering::Release,
+        );
+        if self.keys {
+            let mut keyboard = |ui: &mut Ui| {
+                let mut n = self.note.unwrap();
+                ui.horizontal(|ui| {
+                    if ui.button("Oct −").clicked() {
+                        n.key = n.key.saturating_sub(12);
+                    }
+                    if ui.button("Oct +").clicked() {
+                        n.key = (n.key + 12).min(119);
+                    }
+                    ui.label(format!("{}  #{:02}", pitch(n.key), n.patch));
+                });
+                self.note = Some(n);
+                let base = (n.key / 12 * 12).min(108);
+                for row in 0..2 {
+                    ui.horizontal(|ui| {
+                        let w = (ui.available_width() - 5. * ui.spacing().item_spacing.x) / 6.;
+                        for key in base + row * 6..base + row * 6 + 6 {
+                            let label = NOTES[(key % 12) as usize];
+                            if ui
+                                .add_sized(
+                                    [w, 38.],
+                                    Button::new(label).fill(if key == n.key {
+                                        Color32::from_rgb(55, 102, 105)
+                                    } else if label.ends_with('#') {
+                                        BASE
+                                    } else {
+                                        TILE
+                                    }),
+                                )
+                                .clicked()
+                            {
+                                n.key = key;
+                                s.patterns[pattern][self.row][self.channel] = Some(n);
+                                self.note = Some(n);
+                                self.audition(s, n);
+                                self.row = (self.row + 1) % len;
+                            }
+                        }
+                    });
+                }
+            };
+            if wide {
+                SidePanel::right("entry")
+                    .exact_width(272.)
+                    .resizable(false)
+                    .show_inside(ui, |ui| {
+                        ScrollArea::vertical().show(ui, &mut keyboard);
+                    });
+            } else {
+                keyboard(ui);
+            }
+        }
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 12.) / 4.;
+            for (j, label) in LANES.iter().enumerate() {
+                let ch = self.channel / 4 * 4 + j;
+                if ui
+                    .add_sized(
+                        [w, 32.],
+                        Button::new(RichText::new(*label).color(COLORS[j]))
+                            .selected(ch == self.channel),
+                    )
+                    .clicked()
+                {
+                    self.channel = ch;
+                }
+            }
+        });
+        ScrollArea::vertical()
+            .id_salt("touch-notes")
+            .auto_shrink([false, false])
+            .show_rows(ui, 34., len, |ui, range| {
+                for row in range {
+                    let (rect, res) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::click());
+                    let painter = ui.painter();
+                    painter.rect_filled(
+                        rect,
+                        2.,
+                        if head == Some(row) {
+                            Color32::from_rgb(44, 84, 85)
+                        } else if row == self.row {
+                            TILE
+                        } else {
+                            PANEL
+                        },
+                    );
+                    let cols = if self.roll { 12 } else { 4 };
+                    let step = rect.width() / cols as f32;
+                    let base = (self.note.unwrap().key / 12 * 12).min(108);
+                    for col in 0..cols {
+                        let ch = if self.roll {
+                            self.channel
+                        } else {
+                            self.channel / 4 * 4 + col
+                        };
+                        let cell = Rect::from_min_size(
+                            rect.min + vec2(col as f32 * step, 0.),
+                            vec2(step - 1., 34.),
+                        );
+                        let note = s.patterns[pattern][row][ch];
+                        if self.roll {
+                            let key = base + col as u8;
+                            if note.is_some_and(|n| n.key == key) {
+                                painter.rect_filled(cell.shrink(2.), 3., COLORS[ch % 4]);
+                            } else if NOTES[col].ends_with('#') {
+                                painter.rect_filled(cell, 1., BASE);
+                            }
+                            if row == self.row {
+                                painter.text(
+                                    cell.center(),
+                                    Align2::CENTER_CENTER,
+                                    NOTES[col],
+                                    FontId::monospace(12.),
+                                    TEXT,
+                                );
+                            }
+                        } else {
+                            if row == self.row && ch == self.channel {
+                                painter.rect_stroke(cell, 2., (2., TEAL), StrokeKind::Inside);
+                            }
+                            let label = note.map_or("·".to_owned(), |n| {
+                                format!("{} {:02}", pitch(n.key), n.patch)
+                            });
+                            painter.text(
+                                cell.center(),
+                                Align2::CENTER_CENTER,
+                                label,
+                                FontId::monospace(12.),
+                                COLORS[col],
+                            );
+                        }
+                        if res.clicked()
+                            && res.interact_pointer_pos().is_some_and(|p| cell.contains(p))
+                        {
+                            if self.roll {
+                                let key = base + col as u8;
+                                let mut n = self.note.unwrap();
+                                n.key = key;
+                                s.patterns[pattern][row][ch] = if note.is_some_and(|v| v.key == key)
+                                {
+                                    None
+                                } else {
+                                    Some(n)
+                                };
+                            }
+                            self.select(s, row, ch);
+                        }
+                    }
+                    if !self.roll {
+                        painter.text(
+                            rect.left_center(),
+                            Align2::LEFT_CENTER,
+                            format!("{row:02}"),
+                            FontId::monospace(10.),
+                            SOFT,
+                        );
+                    }
+                }
+            });
+    }
     pub fn ui(&mut self, ui: &mut Ui, s: &mut Score) {
         self.song = self.song.min(s.songs.len() - 1);
         self.order = self.order.min(s.songs[self.song].order.len() - 1);
@@ -349,7 +562,7 @@ impl Tracker {
                 }
             }
         }
-        let compact = ui.available_width() < 850.;
+        let compact = ui.available_width() < 850. || ui.available_height() < 460.;
         if compact {
             ui.horizontal(|ui| {
                 for (index, name) in ["Pattern", "Song", "Instrument"].iter().enumerate() {
@@ -369,6 +582,9 @@ impl Tracker {
                 }
                 return;
             }
+            let pattern = s.songs[self.song].order[self.order];
+            self.compact_pattern(ui, s, pattern, head);
+            return;
         } else {
             SidePanel::left("song")
                 .resizable(false)
