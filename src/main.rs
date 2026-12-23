@@ -94,6 +94,21 @@ impl ApplicationHandler for App {
             d.window.request_redraw();
         }
         match event {
+            WindowEvent::DroppedFile(path) => {
+                let result = (|| -> anyhow::Result<()> {
+                    anyhow::ensure!(path.metadata()?.len() <= 4 << 20, "Model exceeds 4 MiB");
+                    self.studio.import_model(
+                        &std::fs::read(&path)?,
+                        path.file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("Imported"),
+                    )
+                })();
+                if let Err(e) = result {
+                    self.studio.status = e.to_string();
+                }
+                d.window.request_redraw();
+            }
             WindowEvent::CloseRequested => self.studio.request_close(),
             WindowEvent::Resized(size) => {
                 if let (Some(w), Some(h)) =
@@ -188,6 +203,7 @@ fn main() -> anyhow::Result<()> {
             return Ok(());
         }
         Some("--smoke") => Studio::from_scene(Scene::snake())?,
+        Some(f) if f.ends_with(".vxproject") => Studio::portable(f.as_ref())?,
         Some(f) if f.ends_with(".vxgame") => {
             let mut s = Studio::cartridge(Cartridge::open(f.as_ref())?)?;
             s.set_export_path(PathBuf::from(f).with_extension("edited.vxgame"));

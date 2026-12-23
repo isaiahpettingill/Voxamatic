@@ -23,6 +23,9 @@ pub(super) struct Source {
     compiled: Option<String>,
     build: Option<Build>,
     error: String,
+    selection: (usize, usize),
+    trigger: &'static str,
+    raw: bool,
 }
 impl Source {
     pub fn starter() -> Self {
@@ -40,6 +43,9 @@ impl Source {
             name,
             build: None,
             error: String::new(),
+            selection: (0, 0),
+            trigger: "A",
+            raw: false,
         }
     }
     pub fn changed(&self) -> bool {
@@ -209,6 +215,7 @@ impl Studio {
             self.tracker.active = false;
             self.source.active = true;
             self.source.error = error;
+            self.touch.sheet = Sheet::Canvas;
         }
     }
     fn execute(&mut self, action: Action) -> anyhow::Result<()> {
@@ -217,10 +224,149 @@ impl Studio {
             Action::Build => self.status = "Built game.wasm".into(),
             Action::Pack => {
                 self.status = self.export()?;
-                self.saved = self.scene.clone();
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    if !self.path.extension().is_some_and(|e| e == "vxproject") {
+                        self.saved = self.scene.clone();
+                    }
+                }
             }
         }
         Ok(())
+    }
+    fn coding_tools(&mut self, ui: &mut Ui) -> Option<(usize, usize, String)> {
+        let text = &self.source.text;
+        let n = text.chars().count();
+        let (lo, hi) = self.source.selection;
+        let (lo, hi) = (lo.min(n), hi.min(n));
+        let mut change = None;
+        let before: String = text.chars().take(lo).collect();
+        let prefix = before
+            .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or("");
+        let methods = before
+            .strip_suffix(prefix)
+            .unwrap_or(&before)
+            .ends_with('.');
+        let mut options = Vec::new();
+        for line in SDK.lines() {
+            let l = line.trim();
+            let signature = if methods {
+                l.strip_prefix("get ")
+                    .or_else(|| (!l.starts_with("export ") && l.contains('(')).then_some(l))
+            } else {
+                l.strip_prefix("export function ")
+            };
+            if let Some(sig) = signature {
+                if let Some((name, args)) = sig.split_once('(') {
+                    if !name.is_empty()
+                        && name.chars().all(|c| c.is_alphanumeric())
+                        && name.starts_with(prefix)
+                    {
+                        let call = if l.starts_with("get ") {
+                            name.to_owned()
+                        } else {
+                            format!("{name}()")
+                        };
+                        options
+                            .push((call, format!("{name}({})", args.split(')').next().unwrap())));
+                    }
+                }
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            if self.touch.enabled {
+                ui.spacing_mut().button_padding.x = 4.;
+                for sym in ["{", "}", "(", ")", "[", "]", ";", "=", ".", "  "] {
+                    if ui
+                        .add_sized(
+                            [26., 34.],
+                            Button::new(if sym == "  " { "Tab" } else { sym }),
+                        )
+                        .clicked()
+                    {
+                        change = Some((lo, hi, sym.into()));
+                    }
+                }
+            }
+            ui.menu_button("Insert", |ui| {
+                ui.set_width(260.);
+                ScrollArea::vertical().max_height(235.).show(ui, |ui| {
+                    section(ui, "SCENE OBJECTS");
+                    for o in &self.scene.objects {
+                        let label = if o.info.name.is_empty() {
+                            &self.scene.assets[o.asset].name
+                        } else {
+                            &o.info.name
+                        };
+                        if ui.button(format!("{}  #{}", label, o.info.id)).clicked() {
+                            change = Some((lo, hi, format!("body({})", o.info.id)));
+                            ui.close_menu();
+                        }
+                    }
+                    section(ui, "ASSET INDEX");
+                    for (i, a) in self.scene.assets.iter().enumerate() {
+                        if ui.button(format!("{}  #{i}", a.name)).clicked() {
+                            change = Some((lo, hi, i.to_string()));
+                            ui.close_menu();
+                        }
+                    }
+                });
+            });
+            ui.menu_button("Complete", |ui| {
+                ui.set_width(260.);
+                ScrollArea::vertical().max_height(230.).show(ui, |ui| {
+                    for (call, label) in &options {
+                        if ui.button(label).clicked() {
+                            change = Some((lo - prefix.chars().count(), hi, call.clone()));
+                            ui.close_menu();
+                        }
+                    }
+                    if options.is_empty() {
+                        ui.label("No SDK matches");
+                    }
+                });
+            });
+            ui.menu_button("Go to", |ui| {
+                ScrollArea::vertical().max_height(220.).show(ui, |ui| {
+                    let mut pos = 0;
+                    for line in text.split_inclusive('\n') {
+                        if line.contains("function ") && ui.button(line.trim()).clicked() {
+                            change = Some((pos, pos, String::new()));
+                            ui.close_menu();
+                        }
+                        pos += line.chars().count();
+                    }
+                });
+            });
+            ui.menu_button("Rule", |ui| {
+                ui.set_width(246.);
+                ui.label("Insert inside update(). Import the indicated SDK names.");
+                ui.horizontal_wrapped(|ui| {
+                    for key in ["UP", "LEFT", "DOWN", "RIGHT", "A", "B", "R1"] {
+                        ui.selectable_value(&mut self.source.trigger, key, key);
+                    }
+                });
+                for action in [
+                    "player.jump()",
+                    "player.turn()",
+                    "player.smash()",
+                    "player.flip()",
+                    "player.drop(1)",
+                ] {
+                    if ui.button(action).clicked() {
+                        change = Some((
+                            lo,
+                            hi,
+                            format!("if (pressed({})) {{ {}; }}\n", self.source.trigger, action),
+                        ));
+                        ui.close_menu();
+                    }
+                }
+            });
+        });
+        change
     }
     pub(super) fn code_panel(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
@@ -280,9 +426,21 @@ impl Studio {
                     ui.label(RichText::new(&self.source.error).monospace().color(PINK));
                 });
         }
+        if let Some(rules) = rules::parse(&self.source.text) {
+            ui.toggle_value(&mut self.source.raw, "Show source");
+            if !self.source.raw {
+                self.rules_panel(ui, rules);
+                return;
+            }
+        }
+        let change = if self.source.assembly() {
+            self.coding_tools(ui)
+        } else {
+            None
+        };
         let width = ui.available_width();
         let rows = (ui.available_height() / 18.).ceil() as usize;
-        CodeEditor::default()
+        let mut out = CodeEditor::default()
             .id_source("source")
             .with_syntax(self.source.syntax())
             .with_rows(rows)
@@ -291,11 +449,35 @@ impl Studio {
             .with_numlines(true)
             .desired_width((width - 62.).max(100.))
             .show(ui, &mut self.source.text);
+        if let Some(r) = out.state.cursor.char_range() {
+            let a = r.primary.index;
+            let b = r.secondary.index;
+            self.source.selection = (a.min(b), a.max(b));
+        }
+        if let Some((lo, hi, insert)) = change {
+            let t = &mut self.source.text;
+            let byte = |i| t.char_indices().nth(i).map_or(t.len(), |(b, _)| b);
+            let range = byte(lo)..byte(hi);
+            t.replace_range(range, &insert);
+            let pos = lo + insert.chars().count() - usize::from(insert.ends_with("()"));
+            self.source.selection = (pos, pos);
+            let c = egui::text::CCursor::new(pos);
+            out.state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(c)));
+            out.state.store(ui.ctx(), out.response.id);
+            out.response.request_focus();
+            ui.scroll_to_rect(
+                out.galley
+                    .pos_from_cursor(&out.galley.from_ccursor(c))
+                    .translate(out.galley_pos.to_vec2()),
+                Some(Align::Center),
+            );
+        }
     }
     #[cfg(target_arch = "wasm32")]
     pub(super) fn save_source(&mut self) {
         crate::web::download_source(&self.source.text);
-        self.source.saved = self.source.text.clone();
         self.status = "Downloaded main.ts".into();
     }
     pub(super) fn guide(&self, ui: &mut Ui) {

@@ -32,7 +32,7 @@ pub struct Cartridge {
     pub wasm: Vec<u8>,
     pub cover: Vec<u8>,
 }
-fn check_cover(bytes: &[u8]) -> Result<()> {
+pub(crate) fn check_cover(bytes: &[u8]) -> Result<()> {
     ensure!(bytes.len() <= 4 << 20, "Cover exceeds 4 MiB");
     let mut reader = png::Decoder::new(bytes).read_info()?;
     let info = reader.info();

@@ -94,6 +94,7 @@ impl Scene {
         let mut objects = vec![];
         let mut put = |asset, x, y, z, yaw| {
             objects.push(Placement {
+                info: Default::default(),
                 transform: crate::model::Transform::default().turn(1, yaw),
                 asset,
                 at: [x, y, z],
@@ -119,6 +120,8 @@ impl Scene {
             }
         }
         Self {
+            last_id: 0,
+            palette: vec![],
             score: crate::tracker::Score::snake(),
             assets,
             objects,

@@ -9,9 +9,12 @@ fn block(n: i32, join: Join) -> Scene {
         }
     }
     Scene {
+        last_id: 0,
+        palette: vec![],
         score: Default::default(),
         assets: vec![a],
         objects: vec![Placement {
+            info: Default::default(),
             transform: Default::default(),
             asset: 0,
             at: [0; 3],
@@ -62,6 +65,7 @@ fn placement_is_independent_of_display() {
     let mut scene = block(8, Join::Solid);
     scene.objects[0].at = [-2000, 0, 3000];
     scene.objects.push(Placement {
+        info: Default::default(),
         transform: Default::default(),
         asset: 0,
         at: [-2000, 16, 3000],
@@ -426,6 +430,7 @@ fn mirrored_collider_supports_body_on_new_side() {
     drop.paint.push(([0, 0, 0], PALETTE[1]));
     s.assets.push(drop);
     s.objects.push(Placement {
+        info: Default::default(),
         asset: 1,
         at: [6, 4, 4],
         dynamic: true,
@@ -663,4 +668,25 @@ fn fast_voxel_cannot_cross_one_voxel_wall() {
         w.step();
         assert!(w.entities[&id].at[0] <= 4);
     }
+}
+
+#[test]
+fn persistent_ids_survive_deletes_and_reordering() {
+    let mut s = Scene::snake();
+    s.assign_ids().unwrap();
+    let last = s.last_id;
+    s.objects.pop();
+    s.objects.remove(1);
+    s.objects.reverse();
+    let mut extra = s.objects[0].clone();
+    extra.info.id = 0;
+    extra.info.name = "gate".into();
+    s.objects.push(extra);
+    s.assign_ids().unwrap();
+    let mut world = World::new(&s).unwrap();
+    assert!(!world.entities.contains_key(&2));
+    assert_eq!(world.names[&name_key("gate")], last + 1);
+    assert_eq!(world.spawn(0, [0; 3], false, None), last + 2);
+    s.objects[0].info.id = 1;
+    assert!(s.compile().is_err());
 }

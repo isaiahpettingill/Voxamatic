@@ -9,6 +9,15 @@ pub(super) enum Brush {
     Pick,
     Depth,
     Extrude,
+    Fill,
+    Replace,
+    Line,
+    Rectangle,
+    Box,
+    Sphere,
+    Select,
+    Lasso,
+    Paste,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Face {
@@ -98,6 +107,11 @@ pub(super) struct Pull {
     amount: i32,
 }
 impl Pull {
+    pub(super) fn cancel(self, scene: &mut Scene) {
+        if let Some(a) = scene.assets.get_mut(self.asset) {
+            a.paint = self.original;
+        }
+    }
     fn apply(&mut self, a: &mut Asset, amount: i32) {
         if amount == self.amount {
             return;
@@ -155,19 +169,22 @@ impl Studio {
         count
     }
     pub(super) fn edit_slice(&mut self, p: Point, erase: bool, single: bool) {
+        let tool = if erase { Brush::Erase } else { self.brush };
+        if !matches!(tool, Brush::Pick | Brush::Depth | Brush::Extrude) {
+            self.paint_points(p, tool);
+            return;
+        }
         let a = &mut self.scene.assets[self.asset];
         let cells = &self.cache[self.asset];
-        let tool = if erase { Brush::Erase } else { self.brush };
         match tool {
-            Brush::Erase => a.brush(p, None),
             Brush::Pick => {
                 if let Some(c) = cells.get(&p) {
                     self.color = *c;
                     self.brush = Brush::Paint;
                 }
             }
-            Brush::Paint | Brush::Add => a.brush(p, Some(self.color)),
-            Brush::Depth | Brush::Extrude => {
+
+            _ => {
                 let f = Face {
                     cell: p,
                     axis: self.axis,
@@ -244,7 +261,7 @@ impl Studio {
             (
                 i.pointer.primary_pressed(),
                 i.pointer.primary_down(),
-                i.modifiers.shift,
+                i.modifiers.shift || self.drawing.single,
             )
         });
         if let Some(pull) = &mut self.pull {
@@ -253,7 +270,13 @@ impl Studio {
                 return;
             }
             if let Some(pos) = res.interact_pointer_pos() {
-                let delta = pos - pull.start;
+                let delta = pos
+                    - pull.start
+                    - if self.touch.enabled && self.drawing.offset {
+                        vec2(0., 44.)
+                    } else {
+                        Vec2::ZERO
+                    };
                 let amount = if delta.length() < 3. {
                     self.depth
                 } else {
@@ -298,6 +321,14 @@ impl Studio {
         let Some(pos) = res.hover_pos().or_else(|| res.interact_pointer_pos()) else {
             return;
         };
+        let pos = if self.touch.enabled && self.drawing.offset {
+            pos - vec2(0., 44.)
+        } else {
+            pos
+        };
+        if self.touch.enabled && down {
+            canvas.painter.circle_stroke(pos, 10., (2., TEAL));
+        }
         let d = (pos - canvas.rect.center()) / canvas.scale;
         let face = hit(canvas.view, d, n, cells);
         let Some(f) = face else {
@@ -316,7 +347,10 @@ impl Studio {
             let p = std::array::from_fn(|i| (o[i] + t * e[i]).floor() as i32);
             if inside(p, n) {
                 canvas.bounds(p, 1, TEAL);
-                if res.clicked() || res.dragged_by(PointerButton::Primary) {
+                if res.clicked()
+                    || (matches!(self.brush, Brush::Paint | Brush::Add | Brush::Depth)
+                        && res.dragged_by(PointerButton::Primary))
+                {
                     self.edit_slice(p, false, true);
                 }
             }

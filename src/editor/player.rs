@@ -11,6 +11,10 @@ pub(super) struct Snapshot {
     pub camera: [f64; 3],
     pub view: Option<[f32; 3]>,
     pub tick: u32,
+    pub bodies: usize,
+    pub watches: [i32; 16],
+    pub trace: std::collections::VecDeque<[i32; 3]>,
+    pub queues: [usize; 3],
     pub models: Vec<(Arc<Cells>, Point, bool)>,
     pub effects: Vec<Voxel>,
     pub hud: Vec<Glyph>,
@@ -18,11 +22,16 @@ pub(super) struct Snapshot {
 impl Snapshot {
     fn capture(game: &Game, alpha: f32) -> Self {
         let w = game.world();
+        let (watches, trace, queues) = game.debug();
         Self {
             origin: w.origin,
             camera: w.camera,
             view: game.view(),
             tick: w.tick,
+            bodies: w.entities.len(),
+            watches,
+            trace,
+            queues,
             models: w
                 .entities
                 .values()

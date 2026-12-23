@@ -110,30 +110,52 @@ impl Canvas {
         if !ui.input(|i| i.pointer.primary_down()) {
             studio.drag = None;
         }
-        let Some(i) = studio.selected else { return };
+        let Some(mut i) = studio.selected else { return };
         let o = &mut studio.scene.objects[i];
         let size = studio.scene.assets[o.asset].size;
         let center = self.project(o.at.map(|v| v as f32 + size as f32 / 2.));
         self.bounds(o.at, size, GOLD);
+        if o.info.locked || o.info.hidden {
+            return;
+        }
         let hot = self.axes(center, 66., res.hover_pos());
         if hot.is_some() {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
         if res.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
             if let (Some(axis), Some(pos)) = (hot, res.interact_pointer_pos()) {
-                studio.drag = Some((axis, o.at, pos));
+                let at = o.at;
+                if studio.layout.clone_drag || ui.input(|i| i.modifiers.alt) {
+                    let mut copy = o.clone();
+                    copy.info.id = 0;
+                    copy.info.name.clear();
+                    i = studio.scene.objects.len();
+                    studio.scene.objects.push(copy);
+                    studio.selected = Some(i);
+                    studio.layout.selected.clear();
+                }
+                studio.drag = Some((axis, at, pos));
             }
         }
         if let (Some((axis, at, start)), Some(pos)) = (studio.drag, res.interact_pointer_pos()) {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             let dir = self.directions()[axis];
-            let step = if ui.input(|i| i.modifiers.shift) {
+            let step = if studio.layout.fine || ui.input(|i| i.modifiers.shift) {
                 1.
             } else {
                 studio.snap as f32
             };
             let units = (pos - start).dot(dir) / dir.length_sq().max(0.01);
-            o.at[axis] = at[axis].saturating_add(((units / step).round() * step) as i32);
+            let dest = at[axis].saturating_add(((units / step).round() * step) as i32);
+            let diff = dest.saturating_sub(studio.scene.objects[i].at[axis]);
+            for (index, o) in studio.scene.objects.iter_mut().enumerate() {
+                if !o.info.locked
+                    && (index == i
+                        || (studio.layout.multi && studio.layout.selected.contains(&o.info.id)))
+                {
+                    o.at[axis] = o.at[axis].saturating_add(diff);
+                }
+            }
         }
     }
 }
