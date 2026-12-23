@@ -18,7 +18,8 @@ use winit::{
 fn mask(code: KeyCode) -> i32 {
     use KeyCode::*;
     [
-        KeyW, KeyA, KeyS, KeyD, KeyI, KeyJ, KeyK, KeyL, ShiftLeft, Space, Enter, AltRight,
+        KeyW, KeyA, KeyS, KeyD, KeyI, KeyJ, KeyK, KeyL, ShiftLeft, Space, Enter, AltRight, ArrowUp,
+        ArrowLeft, ArrowDown, ArrowRight,
     ]
     .iter()
     .position(|&k| code == k)
@@ -66,6 +67,7 @@ struct App {
     studio: Studio,
     next: Instant,
     smoke: bool,
+    held: i32,
 }
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -118,6 +120,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Focused(false) => {
+                self.held = 0;
                 self.studio.keys = 0;
                 self.studio.edges = 0;
                 self.studio.send_input();
@@ -127,13 +130,17 @@ impl ApplicationHandler for App {
                     if k == KeyCode::Escape {
                         self.studio.stop();
                     }
-                    if event.state.is_pressed() {
-                        self.studio.edges |= mask(k) & !self.studio.keys;
-                        self.studio.keys |= mask(k)
-                    } else {
-                        self.studio.keys &= !mask(k)
-                    }
-                    if mask(k) != 0 && !event.repeat {
+                    let bit = mask(k);
+                    if bit != 0 && !event.repeat {
+                        if event.state.is_pressed() {
+                            self.held |= bit;
+                        } else {
+                            self.held &= !bit;
+                        }
+                        // Fold the four arrow aliases only after tracking physical releases.
+                        let keys = (self.held & 0xfff) | (self.held >> 12);
+                        self.studio.edges |= keys & !self.studio.keys;
+                        self.studio.keys = keys;
                         self.studio.send_input();
                     }
                 }
@@ -242,6 +249,7 @@ fn main() -> anyhow::Result<()> {
         desktop: None,
         studio,
         next: Instant::now(),
+        held: 0,
         smoke: first == Some("--smoke"),
     };
     EventLoop::new()?.run_app(&mut app)?;

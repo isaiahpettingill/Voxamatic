@@ -302,7 +302,7 @@ fn snake_growth_boost_pause_and_retry() {
     assert!(hud(&g).contains("MOVE TO START"));
     // Four boosted moves pick up the cherry and double its value.
     for _ in 0..24 {
-        g.step(8 | 512, 0).unwrap();
+        g.step(8 | 64, 0).unwrap();
     }
     assert_eq!(head(&g), [8, 0, 0]);
     assert_eq!(g.world().entities.len(), scene.objects.len() + 1);
@@ -319,7 +319,7 @@ fn snake_growth_boost_pause_and_retry() {
         g.step(0, 0).unwrap();
     }
     assert!(hud(&g).contains("CRASH"));
-    g.step(512, 0).unwrap();
+    g.step(64, 0).unwrap();
     assert!(hud(&g).contains("SCORE0BEST20"));
     assert_eq!(g.world().entities.len(), scene.objects.len());
     assert_eq!(head(&g), [-24, 0, 0]);
@@ -418,8 +418,44 @@ fn snake_uses_one_head_in_four_directions() {
         assert_eq!(head.asset, 0);
         assert_eq!(head.transform, Transform::default().turn(1, i as i32));
         assert_eq!(head.cells, head.transform.orient(&base[0], 8));
-        assert_eq!(game.view().unwrap()[0], 45f32.to_radians());
     }
+}
+
+#[test]
+fn snake_steering_follows_the_rotated_board() {
+    let scene = Scene::snake();
+    for turns in 0..4 {
+        for (key, expected) in [(1, (0, -1)), (2, (-1, 0)), (4, (0, 1)), (8, (1, 0))] {
+            let mut g = Game::new(&scene, include_bytes!("../examples/starter.wasm")).unwrap();
+            for _ in 0..turns {
+                g.step(512, 0).unwrap();
+                g.step(0, 0).unwrap();
+            }
+            g.step(key, 0).unwrap();
+            let [yaw, pitch, zoom] = g.view().unwrap();
+            assert_eq!(yaw, (90. * turns as f32).to_radians());
+            let view = View {
+                yaw,
+                pitch,
+                zoom,
+                ..View::default()
+            };
+            let start = view.project([-24., 0., 0.]);
+            let head = g.world().position(&g.world().entities[&1]);
+            let end = view.project(head.map(|v| v as f32));
+            let dx = (end[0] - start[0]).round() as i32;
+            let dy = (end[1] - start[1]).round() as i32;
+            assert_eq!((dx.signum(), dy.signum()), expected);
+        }
+    }
+    let mut g = Game::new(&scene, include_bytes!("../examples/starter.wasm")).unwrap();
+    g.step(256, 0).unwrap();
+    g.step(256, 0).unwrap();
+    assert_eq!(g.view().unwrap()[0], 270f32.to_radians());
+    g.step(512, 0).unwrap();
+    assert_eq!(g.view().unwrap()[0], 0.);
+    g.step(2048, 0).unwrap();
+    assert_eq!(g.view().unwrap()[0], 45f32.to_radians());
 }
 
 #[test]

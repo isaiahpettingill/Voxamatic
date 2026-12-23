@@ -126,10 +126,11 @@ window.vxState=(active,changed,tick)=>{
   playing=active;dirty=changed;canvas.dataset.dirty=String(changed);
   canvas.dataset.ready="true";canvas.dataset.playing=String(active);canvas.dataset.tick=String(tick);
 };
-const codes=["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","ShiftLeft","Space","Enter","AltRight"];
+const codes=["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","ShiftLeft","Space","Enter","AltRight",
+             "ArrowUp","ArrowLeft","ArrowDown","ArrowRight"];
 const pad=document.querySelector("#pad"), fingers=new Map();
 function send(stop=false){
-  let mask=held|physical;
+  let mask=(held&0xfff)|(held>>12)|physical;
   for(const bit of fingers.values())mask|=bit;
   for(const button of pad.querySelectorAll("button"))
     button.classList.toggle("active",!!(mask & (1<<button.dataset.bit)));
