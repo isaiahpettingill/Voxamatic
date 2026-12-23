@@ -2,6 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<link rel="manifest" href="./app.webmanifest">
 <title>Voxamatic Studio</title>
 <style>
 body{margin:0;background:#232735;color:#edeff7;font:15px system-ui;display:flex;flex-direction:column;height:100dvh}
@@ -37,13 +38,38 @@ canvas,#pad{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-
  #pad .system{position:absolute;bottom:2px;left:0;justify-content:space-between;margin:0}
  #pad .system button{pointer-events:auto;width:var(--rail)}
 }
+dialog{max-width:min(560px,88vw);max-height:82dvh;border:1px solid #555c7b;border-radius:12px;background:#232735;color:inherit;overscroll-behavior:contain}
+dialog::backdrop{background:#111425bd}
+dialog button,dialog summary,dialog label{display:inline-block;border:0;background:#393d54;color:inherit;padding:12px;margin:3px;border-radius:6px;cursor:pointer;font:inherit}
+dialog summary{color:#8ae2d3;display:list-item}
+dialog canvas{position:static;vertical-align:middle;image-rendering:pixelated;width:40px;height:40px;margin-right:12px}
+dialog h3{margin-bottom:6px}
+output{position:fixed;bottom:10%;left:5%;right:5%;background:#75354b;color:white;padding:14px;z-index:5}
+body.swap .cluster:first-child{order:2}
+body.round #pad .cluster button:not(:first-child){border-radius:50%}
+body.noPad #pad{display:none}
+body.noPad main{margin-inline:0}
 </style>
 <header>
 
-<input hidden type="file" accept=".vxgame,.ts">
+<input hidden type="file" accept=".vxgame,.vxproject,.ts,.vox,.png">
 <span role="status">Starting studio…</span>
 
 </header>
+<output hidden></output>
+<dialog id="projects">
+<button value="close" style="float:right">Close</button>
+<h2>Projects</h2>
+<button value="open">Open file</button><button data-template="blank">New blank</button>
+<button data-template="snake">Snake</button><button data-template="pier">Pier</button><button data-template="rules">Visual rules</button>
+<h3>Recent projects</h3>
+<p>Up to eight local revisions per project. Save a file to keep a permanent copy.</p>
+<section></section>
+<h3>Touch controls</h3>
+<label><input type="checkbox" data-pref="swap"> Left-handed</label>
+<label><input type="checkbox" data-pref="round"> Round buttons</label>
+<label><input type="checkbox" data-pref="noPad"> Hide controller</label>
+</dialog>
 <main><canvas id="studio"></canvas></main>
 <div id="pad" aria-label="Game controls">
  <div class="cluster">
@@ -59,15 +85,18 @@ canvas,#pad{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-
  </div>
 </div>
 <script type="module">
-import init,{launch,keys,load_game,load_source} from "./voxamatic.js?v=fb2ccde5083c92ee";
+import {installProjects} from "./projects.js?v=c960f02b17dab70e";
+import init,{launch,keys,load_game,load_source,load_asset,load_project,new_project} from "./voxamatic.js?v=c960f02b17dab70e";
 const canvas=document.querySelector("canvas"), status=document.querySelector("span"), picker=document.querySelector("input"), header=document.querySelector("header");
 const coarse=matchMedia("(any-pointer:coarse)");
 window.vxTouch=()=>coarse.matches;
 window.openVx=()=>picker.click();
-let held=0, playing=false, dirty=false;
+let held=0, physical=0, playing=false, dirty=false;
+const discard=()=>!dirty||confirm("Discard unsaved changes?");
+const switchProject=installProjects({new_project,load_project,download,discard,canvas});
 window.compileVx=(source,sdk)=>new Promise((resolve,reject)=>{
   canvas.dataset.build="running";
-  const worker=new Worker("./compiler.js?v=fb2ccde5083c92ee",{type:"module"});
+  const worker=new Worker("./compiler.js?v=c960f02b17dab70e",{type:"module"});
   const timer=setTimeout(()=>finish(null,"Compiler timed out"),60000);
   function finish(bytes,error){
     canvas.dataset.build=error?"error":"ok";
@@ -80,6 +109,7 @@ window.compileVx=(source,sdk)=>new Promise((resolve,reject)=>{
   };
   worker.onerror=e=>finish(null,e.message||"Could not load compiler");
 });
+window.downloadModel=(bytes,name)=>download(bytes,name,"application/octet-stream");
 window.downloadVx=bytes=>download(bytes,"game.vxgame","application/zip");
 window.downloadSource=text=>download(text,"main.ts","text/plain");
 function download(bytes,name,type){
@@ -99,13 +129,13 @@ window.vxState=(active,changed,tick)=>{
 const codes=["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","ShiftLeft","Space","Enter","AltRight"];
 const pad=document.querySelector("#pad"), fingers=new Map();
 function send(stop=false){
-  let mask=held;
+  let mask=held|physical;
   for(const bit of fingers.values())mask|=bit;
   for(const button of pad.querySelectorAll("button"))
     button.classList.toggle("active",!!(mask & (1<<button.dataset.bit)));
   keys(mask,stop);
 }
-function resetInput(){held=0;fingers.clear();send()}
+function resetInput(){held=physical=0;fingers.clear();send()}
 function move(e){
   if(!fingers.has(e.pointerId))return;
   const button=document.elementFromPoint(e.clientX,e.clientY)?.closest("[data-bit]");
@@ -127,6 +157,22 @@ pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{
 };
 try{
   await init();await launch(canvas);
+  if("serviceWorker" in navigator)navigator.serviceWorker.register("./offline.js").catch(console.warn);
+  function pollPads(){
+    let mask=0;
+    if(playing&&!document.hidden&&document.hasFocus()){
+      for(const pad of navigator.getGamepads?.()||[]){
+        if(!pad || pad.mapping!=="standard")continue;
+        [12,14,13,15,3,2,0,1,4,5,9,8].forEach((n,i)=>{if(pad.buttons[n]?.pressed)mask|=1<<i});
+        const [x,y]=pad.axes;
+        if(Math.abs(x)>.55)mask|=x>0?8:2;
+        if(Math.abs(y)>.55)mask|=y>0?4:1;
+      }
+    }
+    if(mask!==physical){physical=mask;send()}
+    requestAnimationFrame(pollPads);
+  }
+  pollPads();
   // Some browsers report CSS units in devicePixelContentBoxSize.
   new ResizeObserver(([{contentRect:r}])=>{
     const w=Math.round(r.width*devicePixelRatio), h=Math.round(r.height*devicePixelRatio);
@@ -137,19 +183,27 @@ try{
   header.hidden=true;
   picker.onchange=async()=>{
     const f=picker.files[0];picker.value="";
-    if(!f || (dirty&&!confirm("Discard unsaved changes?")))return;
+    if(!f)return;
+    if(/\.(vox|png)$/i.test(f.name)){
+      if(f.size>4194304)return window.vxWarn("Model exceeds 4 MiB");
+      load_asset(new Uint8Array(await f.arrayBuffer()),f.name.slice(0,-4));return;
+    }
+    if(!discard())return;
     try{
       if(f.name.toLowerCase().endsWith(".ts")){
         if(f.size>1048576)throw Error("Source exceeds 1 MiB");
         load_source(await f.text());
       }else{
         if(f.size>33554432)throw Error("Cartridge exceeds 32 MiB");
-        load_game(new Uint8Array(await f.arrayBuffer()));
+        const load=f.name.toLowerCase().endsWith(".vxproject")?load_project:load_game;
+        load(new Uint8Array(await f.arrayBuffer()));
+        switchProject();
       }
       header.hidden=true; canvas.focus();
     }catch(e){header.hidden=false;status.textContent=String(e)}
   };
   for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
+    if(document.querySelector("dialog[open]"))return;
     if(e.code==="F8" || (e.code==="KeyS" && (e.ctrlKey||e.metaKey)))e.preventDefault();
     const i=codes.indexOf(e.code);
     if(i>=0){
