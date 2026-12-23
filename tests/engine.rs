@@ -295,7 +295,7 @@ fn snake_growth_boost_pause_and_retry() {
     let head = |game: &Game| game.world().position(&game.world().entities[&1]);
     let hud = |game: &Game| game.hud().iter().map(|g| g.ch).collect::<String>();
     g.step(0, 0).unwrap();
-    assert!(hud(&g).contains("WASD"));
+    assert!(hud(&g).contains("MOVE TO START"));
     // Four boosted moves pick up the cherry and double its value.
     for _ in 0..24 {
         g.step(8 | 512, 0).unwrap();

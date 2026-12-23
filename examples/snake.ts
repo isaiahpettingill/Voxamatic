@@ -196,13 +196,13 @@ export function update(): void {
     text("+", 375, 9, GOLD);
     numberAt(gain, 402, 9, GOLD);
   }
-  if (state == READY) text("WASD TO START    EAT FRUIT    AVOID YOUR TAIL", 117, 388, WHITE);
-  else if (state == PAUSE) text("PAUSED    ENTER TO RESUME", 207, 388, GOLD);
+  if (state == READY) text("MOVE TO START    EAT FRUIT    AVOID YOUR TAIL", 117, 388, WHITE);
+  else if (state == PAUSE) text("PAUSED    START TO RESUME", 207, 388, GOLD);
   else if (state >= CRASH) {
     text(state == WIN ? "BOARD CLEAR!" : "CRASH!", 146, 388, state == WIN ? GREEN : RED);
-    text("SPACE TO PLAY AGAIN", 302, 388, WHITE);
+    text("R1 TO PLAY AGAIN", 302, 388, WHITE);
   } else {
-    text(held(R1) ? "BOOST x2" : "SPACE: BOOST x2", 30, 388, held(R1) ? GREEN : WHITE);
+    text(held(R1) ? "BOOST x2" : "R1 BOOST x2", 30, 388, held(R1) ? GREEN : WHITE);
     if (gold) {
       text("GOLD x5   s", 188, 388, GOLD);
       numberAt((gold + 59) / 60, 269, 388, GOLD);

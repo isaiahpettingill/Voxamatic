@@ -11,6 +11,8 @@ extern "C" {
     pub fn open();
     #[wasm_bindgen(js_name=downloadVx)]
     pub fn download(bytes: &[u8]);
+    #[wasm_bindgen(js_name=vxTouch)]
+    fn touch() -> bool;
     #[wasm_bindgen(js_name=vxState)]
     fn state(playing: bool, dirty: bool, tick: u32);
 }
@@ -58,6 +60,7 @@ impl eframe::App for Studio {
             self.keys = v.held;
             self.edges |= std::mem::take(&mut v.edges);
         });
+        self.set_touch(touch() || ctx.screen_rect().width() < 850.);
         self.ui(ctx);
         state(self.playing(), self.dirty(), self.tick());
         if self.playing() {

@@ -21,6 +21,15 @@ The [starter script](examples/snake.ts) uses the first four placements for the s
 
 The engine reads physical keys. The browser or OS can intercept reserved shortcuts.
 
+## Studio on a phone or tablet
+
+Open Studio in a browser. Tap **Play**, then tap the right arrow to start Snake. Hold **R1** with your other thumb to sprint. Slide between arrows to turn. Tap **Start** to pause or resume and **Stop** to return to the editor. Rotate the phone to put the controls beside the game.
+
+- **World** — Tap **Assets** and choose a model. Tap the grid to place it. Use **Grid** to set the height, change the snap distance, or stack on a surface. To change an existing object, tap **Select**, tap the object, then open **Details** to turn, flip, or edit it.
+- **Camera** — Choose **Orbit** and drag to rotate. In World, use **Pan** to move the view. Pinch to zoom or use the zoom buttons. **Fit** restores the original view.
+- **Voxels** — Open the menu at the top left. Select **Voxels**, then tap the brush name to choose a tool. Paint on the model or choose **Slice** and select an axis and layer. To extend a face, choose **3D**, select **Extrude**, and drag the face.
+- **Code**, **Music**, and **Project** are in the same menu. Open **Project** to import a cartridge or script. **Save** downloads the script in Code and the cartridge in World or Voxels.
+
 ## Turn or flip a model
 
 In World, choose a model to stamp or select an existing object. Use **Turn** on X, Y or Z for a quarter turn. Hold Shift to reverse it. **Flip** mirrors the chosen axis. **Reset** restores the original orientation. Linked parts have the same controls. Each instance pivots around the center of its model cube and keeps its position. Changes to the source model update all instances.
