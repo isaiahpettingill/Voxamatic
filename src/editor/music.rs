@@ -14,6 +14,7 @@ fn pitch(key: u8) -> String {
 #[derive(Default)]
 pub(super) struct Tracker {
     pub active: bool,
+    page: usize,
     synth: crate::audio::Synth,
     output: Option<crate::audio::Output>,
     running: bool,
@@ -348,27 +349,51 @@ impl Tracker {
                 }
             }
         }
-        SidePanel::left("song")
-            .resizable(false)
-            .exact_width(195.)
-            .frame(dock())
-            .show_inside(ui, |ui| {
-                ScrollArea::vertical()
-                    .id_salt("songs")
-                    .show(ui, |ui| self.bank(ui, s));
+        let compact = ui.available_width() < 850.;
+        if compact {
+            ui.horizontal(|ui| {
+                for (index, name) in ["Pattern", "Song", "Instrument"].iter().enumerate() {
+                    ui.selectable_value(&mut self.page, index, *name);
+                }
             });
+            if self.page != 0 {
+                ScrollArea::vertical().id_salt(self.page).show(ui, |ui| {
+                    if self.page == 1 {
+                        self.bank(ui, s)
+                    } else {
+                        self.instrument(ui, s)
+                    }
+                });
+                if self.loop_pattern && self.running && old != (self.song, self.order) {
+                    self.publish(s);
+                }
+                return;
+            }
+        } else {
+            SidePanel::left("song")
+                .resizable(false)
+                .exact_width(195.)
+                .frame(dock())
+                .show_inside(ui, |ui| {
+                    ScrollArea::vertical()
+                        .id_salt("songs")
+                        .show(ui, |ui| self.bank(ui, s));
+                });
+        }
         let pattern = s.songs[self.song].order[self.order];
         let len = s.patterns[pattern].len();
         self.row = self.row.min(len - 1);
-        SidePanel::right("patch")
-            .resizable(false)
-            .exact_width(238.)
-            .frame(dock())
-            .show_inside(ui, |ui| {
-                ScrollArea::vertical()
-                    .id_salt("patches")
-                    .show(ui, |ui| self.instrument(ui, s));
-            });
+        if !compact {
+            SidePanel::right("patch")
+                .resizable(false)
+                .exact_width(238.)
+                .frame(dock())
+                .show_inside(ui, |ui| {
+                    ScrollArea::vertical()
+                        .id_salt("patches")
+                        .show(ui, |ui| self.instrument(ui, s));
+                });
+        }
         if self.loop_pattern && self.running && old != (self.song, self.order) {
             self.publish(s);
         }

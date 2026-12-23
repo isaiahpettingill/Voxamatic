@@ -19,7 +19,9 @@ mod sculpt;
 use sculpt::Brush;
 mod skin;
 mod tools;
+mod touch;
 use skin::*;
+use touch::{Navigation, Sheet};
 const TEAL: Color32 = Color32::from_rgb(97, 224, 194);
 fn transform_controls(ui: &mut Ui, t: &mut Transform) {
     for (label, turn) in [("Turn", true), ("Flip", false)] {
@@ -96,6 +98,7 @@ pub struct Studio {
     layers: Option<(Arc<Cells>, usize, TextureHandle)>,
     source: Source,
     styled: bool,
+    touch: touch::Touch,
     grid: bool,
     brush: Brush,
     depth: i32,
@@ -194,6 +197,7 @@ impl Studio {
             layers: None,
             source: Source::starter(),
             styled: false,
+            touch: Default::default(),
             grid: true,
             brush: Brush::Paint,
             depth: 1,
@@ -468,6 +472,68 @@ impl Studio {
             self.editing = false;
         }
     }
+    fn play_controls(&mut self, ui: &mut Ui) {
+        if ui
+            .button(if self.audio.is_some() {
+                "Mute"
+            } else {
+                "Sound on"
+            })
+            .clicked()
+        {
+            self.muted = self.audio.is_some();
+            self.audio = if self.muted {
+                None
+            } else {
+                self.game.as_ref().and_then(Player::audio)
+            };
+        }
+        ui.menu_button("Camera", |ui| {
+            ui.add(Slider::new(&mut self.follow_speed, 2.0..=22.).text("Follow speed"));
+            ui.add(Slider::new(&mut self.play_view.zoom, 1.0..=12.).text("Zoom"));
+            if ui.button("Reset camera").clicked() {
+                self.script_view = None;
+                self.play_view = View {
+                    center: self.play_view.center,
+                    zoom: 4.6,
+                    ..Default::default()
+                };
+            }
+        });
+    }
+    fn project_controls(&mut self, ui: &mut Ui) {
+        ui.set_width(230.);
+        section(ui, "CARTRIDGE");
+        for (name, value) in [
+            ("Title", &mut self.scene.meta.title),
+            ("Author", &mut self.scene.meta.author),
+            ("License", &mut self.scene.meta.license),
+        ] {
+            ui.label(name);
+            ui.text_edit_singleline(value);
+        }
+        ui.separator();
+        #[cfg(target_arch = "wasm32")]
+        ui.hyperlink_to(
+            "Source and SDKs",
+            "https://github.com/isaiahpettingill/Voxamatic",
+        );
+        if ui
+            .button(RichText::new("Clear placements").color(PINK))
+            .clicked()
+        {
+            self.scene.objects.clear();
+            self.selected = None;
+            self.design = false;
+            self.scene.camera = [0; 3];
+            self.world_view = View {
+                center: [0.; 3],
+                ..Default::default()
+            };
+            self.stamp = true;
+            ui.close_menu();
+        }
+    }
     fn bar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             logo(ui);
@@ -476,33 +542,7 @@ impl Studio {
                 ui.strong(&self.scene.meta.title);
                 ui.label(&self.scene.meta.author);
                 ui.label(&self.scene.meta.license);
-                if ui
-                    .button(if self.audio.is_some() {
-                        "Mute"
-                    } else {
-                        "Sound on"
-                    })
-                    .clicked()
-                {
-                    self.muted = self.audio.is_some();
-                    self.audio = if self.muted {
-                        None
-                    } else {
-                        self.game.as_ref().and_then(Player::audio)
-                    };
-                }
-                ui.menu_button("Camera", |ui| {
-                    ui.add(Slider::new(&mut self.follow_speed, 2.0..=22.).text("Follow speed"));
-                    ui.add(Slider::new(&mut self.play_view.zoom, 1.0..=12.).text("Zoom"));
-                    if ui.button("Reset camera").clicked() {
-                        self.script_view = None;
-                        self.play_view = View {
-                            center: self.play_view.center,
-                            zoom: 4.6,
-                            ..Default::default()
-                        };
-                    }
-                });
+                self.play_controls(ui);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if action(ui, "Stop   Esc", PINK).clicked() {
                         self.stop()
@@ -549,37 +589,7 @@ impl Studio {
                 self.source.active = false;
             }
             ui.menu_button("Project", |ui| {
-                ui.set_width(230.);
-                section(ui, "CARTRIDGE");
-                for (name, value) in [
-                    ("Title", &mut self.scene.meta.title),
-                    ("Author", &mut self.scene.meta.author),
-                    ("License", &mut self.scene.meta.license),
-                ] {
-                    ui.label(name);
-                    ui.text_edit_singleline(value);
-                }
-                ui.separator();
-                #[cfg(target_arch = "wasm32")]
-                ui.hyperlink_to(
-                    "Source and SDKs",
-                    "https://github.com/isaiahpettingill/Voxamatic",
-                );
-                if ui
-                    .button(RichText::new("Clear placements").color(PINK))
-                    .clicked()
-                {
-                    self.scene.objects.clear();
-                    self.selected = None;
-                    self.design = false;
-                    self.scene.camera = [0; 3];
-                    self.world_view = View {
-                        center: [0.; 3],
-                        ..Default::default()
-                    };
-                    self.stamp = true;
-                    ui.close_menu();
-                }
+                self.project_controls(ui);
             });
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -662,6 +672,12 @@ impl Studio {
                         self.layer = 0;
                         self.selected = None;
                         self.snap = self.size;
+                        if self.touch.enabled {
+                            self.touch.sheet = Sheet::Canvas;
+                            self.touch.slice = true;
+                            self.touch.nav = Navigation::Edit;
+                            self.brush = Brush::Paint;
+                        }
                         ui.close_menu();
                     }
                 });
@@ -737,6 +753,8 @@ impl Studio {
                                 self.offset = [0; 3];
                                 self.selected = None;
                                 self.snap = a.size;
+                                self.touch.sheet = Sheet::Canvas;
+                                self.touch.nav = Navigation::Edit;
                                 self.stamp = true;
                                 if res.double_clicked() {
                                     self.design = true;
@@ -756,10 +774,14 @@ impl Studio {
                 transform_controls(ui, &mut self.stamp_transform);
             }
             ui.checkbox(&mut self.dynamic, "Dynamic body");
-            ui.label(
+            if self.touch.enabled {
+                ui.checkbox(&mut self.touch.surface, "Stack on surface");
+            } else {
+                ui.label(
                 RichText::new("Click to stamp. Hold Shift to use the surface height. Double-click an asset to edit it.")
                     .color(SOFT),
             );
+            }
             section(ui, "DISPLAY CENTER");
             coords(ui, &mut self.scene.camera);
             ui.horizontal(|ui| {
@@ -897,6 +919,8 @@ impl Studio {
                     }
                     if ui.button("Edit voxels").clicked() {
                         self.asset = o.asset;
+                        self.touch.sheet = Sheet::Canvas;
+                        self.touch.nav = Navigation::Edit;
                         self.design = true;
                     }
                 });
@@ -1050,7 +1074,7 @@ impl Studio {
             }
             ui.add(Slider::new(&mut self.layer, 0..=n - 1).text("Slice"));
         });
-        let strip = ui.available_height() > 400.;
+        let strip = ui.available_height() > 400. && !self.touch.enabled;
         let side = ui
             .available_width()
             .min(ui.available_height() - if strip { 146. } else { 30. })
@@ -1142,6 +1166,24 @@ impl Studio {
         } else {
             outer
         };
+        let pinch = ui
+            .input(|i| i.multi_touch())
+            .filter(|g| self.touch.enabled && outer.contains(g.start_pos));
+        // Ignore the final single-finger release after a pinch.
+        if pinch.is_some() {
+            self.touch.gesture = true;
+            self.pull = None;
+            self.drag = None;
+        } else if !ui.input(|i| i.any_touches() || i.pointer.any_released()) {
+            self.touch.gesture = false;
+        }
+        let nav = if !self.touch.enabled {
+            Navigation::Edit
+        } else if playing || self.touch.gesture {
+            Navigation::Orbit
+        } else {
+            self.touch.nav
+        };
         let v = if playing {
             &mut self.play_view
         } else if model {
@@ -1150,7 +1192,13 @@ impl Studio {
             &mut self.world_view
         };
         {
-            if response.dragged_by(PointerButton::Secondary) {
+            if let Some(g) = pinch {
+                if g.zoom_delta.is_finite() {
+                    v.zoom = (v.zoom * g.zoom_delta).clamp(1., 12.);
+                }
+            }
+            let drag = !self.touch.gesture && response.dragged_by(PointerButton::Primary);
+            if response.dragged_by(PointerButton::Secondary) || (drag && nav == Navigation::Orbit) {
                 let delta = response.drag_delta();
                 v.yaw += delta.x * 0.012;
                 v.pitch = (v.pitch + delta.y * 0.01).clamp(if model { -1.55 } else { 0.12 }, 1.55);
@@ -1159,7 +1207,10 @@ impl Studio {
                 v.zoom =
                     (v.zoom * (ui.input(|i| i.smooth_scroll_delta.y) * 0.003).exp()).clamp(1., 12.);
             }
-            if !model && !playing && response.dragged_by(PointerButton::Middle) {
+            if !model
+                && !playing
+                && (response.dragged_by(PointerButton::Middle) || (drag && nav == Navigation::Pan))
+            {
                 let d = response.drag_delta() / scale;
                 v.center = v.plane(W as f32 * 0.5 - d.x, H as f32 * 0.5 - d.y, v.center[1]);
             }
@@ -1228,12 +1279,16 @@ impl Studio {
                 if self.grid {
                     canvas.grid(self.plane, self.snap);
                 }
-                let pick = response.clicked() && !self.stamp;
-                let surface = self.stamp && ui.input(|i| i.modifiers.shift);
+                let pick = nav == Navigation::Edit && response.clicked() && !self.stamp;
+                let surface = self.stamp
+                    && (ui.input(|i| i.modifiers.shift)
+                        || (self.touch.enabled && self.touch.surface));
                 let ray = if pick {
                     response.interact_pointer_pos()
                 } else if surface {
-                    response.hover_pos()
+                    response
+                        .hover_pos()
+                        .or_else(|| response.interact_pointer_pos())
                 } else {
                     None
                 };
@@ -1268,8 +1323,11 @@ impl Studio {
                         self.asset = self.scene.objects[i].asset;
                     }
                 }
-                if self.stamp {
-                    if let Some(cursor) = response.hover_pos() {
+                if self.stamp && nav == Navigation::Edit {
+                    if let Some(cursor) = response
+                        .hover_pos()
+                        .or_else(|| response.interact_pointer_pos())
+                    {
                         let d = (cursor - rect.center()) / scale;
                         let height = if surface && best.is_finite() {
                             let [_, down, eye] = view.basis();
@@ -1332,10 +1390,10 @@ impl Studio {
             if self.show_slice {
                 canvas.slice(n, self.axis, self.layer);
             }
-            if self.preview_clip != Some(self.asset) {
+            if nav == Navigation::Edit && self.preview_clip != Some(self.asset) {
                 self.sculpt(&canvas, &response, ui);
             }
-        } else if !self.stamp {
+        } else if !self.stamp && nav == Navigation::Edit {
             canvas.transform(self, &response, ui);
         } else if let Some((at, valid)) = preview {
             let col = if valid { TEAL } else { PINK };
@@ -1350,31 +1408,7 @@ impl Studio {
         }
         canvas.axes(rect.right_top() + vec2(-55., 56.), 34., None);
     }
-    pub fn ui(&mut self, ctx: &Context) {
-        if !self.styled {
-            theme(ctx);
-            self.styled = true;
-        }
-        self.poll_build(ctx);
-        if !self.playing()
-            && !self.source.active
-            && !self.tracker.active
-            && !ctx.wants_keyboard_input()
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab))
-        {
-            self.design = !self.design;
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F8)) {
-            if self.playing() {
-                self.stop()
-            } else {
-                self.request(Action::Play);
-            }
-        }
-        if let Err(e) = self.advance() {
-            self.stop();
-            self.status = format!("Script error  /  {e}");
-        }
+    fn desktop_ui(&mut self, ctx: &Context) {
         TopBottomPanel::top("tools")
             .frame(
                 egui::Frame::new()
@@ -1545,6 +1579,37 @@ impl Studio {
                     self.viewport(ui, false);
                 }
             });
+    }
+    pub fn ui(&mut self, ctx: &Context) {
+        if !self.styled {
+            theme(ctx);
+            self.styled = true;
+        }
+        self.poll_build(ctx);
+        if !self.playing()
+            && !self.source.active
+            && !self.tracker.active
+            && !ctx.wants_keyboard_input()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab))
+        {
+            self.design = !self.design;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F8)) {
+            if self.playing() {
+                self.stop()
+            } else {
+                self.request(Action::Play);
+            }
+        }
+        if let Err(e) = self.advance() {
+            self.stop();
+            self.status = format!("Script error  /  {e}");
+        }
+        if self.touch.enabled {
+            self.touch_ui(ctx);
+        } else {
+            self.desktop_ui(ctx);
+        }
         if self.close_prompt {
             egui::Modal::new(Id::new("exit")).show(ctx, |ui| {
                 ui.heading("Save changes before closing?");

@@ -295,7 +295,7 @@ impl Studio {
             }
             return;
         }
-        let Some(pos) = res.hover_pos() else {
+        let Some(pos) = res.hover_pos().or_else(|| res.interact_pointer_pos()) else {
             return;
         };
         let d = (pos - canvas.rect.center()) / canvas.scale;

@@ -24,6 +24,64 @@ with sync_playwright() as pw:
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda msg: print(msg.type, msg.text[:800]))
+    def mobile():
+        phone = browser.new_page(viewport={"width": 390, "height": 844},
+                                 is_mobile=True, has_touch=True, device_scale_factor=2)
+        phone.on("pageerror", lambda e: errors.append(str(e)))
+        phone.goto(f"http://127.0.0.1:{server.server_port}")
+        phone.wait_for_selector("canvas[data-ready]", timeout=45000)
+        phone.wait_for_function("document.querySelector('canvas').width === 780")
+        def tap(x, y):
+            phone.touchscreen.tap(x, y)
+            phone.wait_for_timeout(400)
+
+        # Place on the grid. Undo must restore the original scene.
+        tap(80, 114)
+        tap(235, 500)
+        phone.wait_for_selector('canvas[data-dirty="true"]',timeout=8000)
+        tap(103, 24)
+        phone.wait_for_selector('canvas[data-dirty="false"]',timeout=8000)
+        tap(35, 25)  # World menu
+        tap(28, 102)  # Voxels
+        tap(194, 484)  # paint directly on the head
+        phone.wait_for_selector('canvas[data-dirty="true"]',timeout=8000)
+        tap(103, 24)
+        phone.wait_for_selector('canvas[data-dirty="false"]',timeout=8000)
+        tap(175, 70)  # Slice
+        tap(66, 253)
+        phone.wait_for_selector('canvas[data-dirty="true"]',timeout=8000)
+        phone.screenshot(path="target/mobile-slice.png")
+        tap(103, 24)
+        phone.wait_for_selector('canvas[data-dirty="false"]',timeout=8000)
+        tap(350, 24)
+        phone.wait_for_selector('canvas[data-playing="true"]')
+        phone.wait_for_selector('#pad button:visible')
+        phone.wait_for_function("Number(document.querySelector('canvas').dataset.tick) > 3")
+        session = phone.context.new_cdp_session(phone)
+        def point(bit):
+            box = phone.locator(f'button[data-bit="{bit}"]').bounding_box()
+            return dict(x=box["x"]+box["width"]/2, y=box["y"]+box["height"]/2)
+        right, up, boost = point(3), point(0), point(9)
+        def touches(event, points):
+            session.send("Input.dispatchTouchEvent", dict(type=event, touchPoints=points))
+        touches("touchStart", [right, boost])
+        phone.wait_for_selector('#pad button.active[data-bit="3"]',timeout=5000)
+        assert phone.locator("#pad button.active").count() == 2
+        touches("touchMove", [up, boost])
+        phone.wait_for_selector('#pad button.active[data-bit="0"]',timeout=5000)
+        touches("touchEnd", [])
+        phone.wait_for_selector("#pad button.active", state="detached",timeout=5000)
+        phone.set_viewport_size({"width": 844, "height": 390})
+        phone.wait_for_function("document.querySelector('canvas').height === 780")
+        phone.screenshot(path="target/mobile-play.png")
+        canvas = phone.locator("canvas").bounding_box()
+        assert point(3)["x"] < canvas["x"]
+        assert point(5)["x"] > canvas["x"] + canvas["width"]
+        tap(canvas["x"]+21, 25)
+        phone.wait_for_selector('canvas[data-playing="false"]',timeout=8000)
+        phone.wait_for_selector("#pad", state="hidden")
+        phone.close()
+
     try:
         page.goto(f"http://127.0.0.1:{server.server_port}")
         page.wait_for_selector("canvas[data-ready]", timeout=45000)
@@ -98,6 +156,7 @@ with sync_playwright() as pw:
         page.wait_for_function("t => Number(document.querySelector('canvas').dataset.tick) >= t+26", arg=tick)
         page.screenshot(path="target/impact.png")
         page.wait_for_function("window.hasSound", timeout=5000)
+        mobile()
         assert not errors, errors
     finally:
         if not page.is_closed():
