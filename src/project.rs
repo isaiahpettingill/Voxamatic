@@ -44,6 +44,7 @@ impl Project {
             Scene::load(&self.scene_path())?
         } else {
             Scene {
+                last_id: 0,
                 score: Default::default(),
                 assets: vec![crate::model::Asset::new("Player", 8, false)],
                 objects: vec![],

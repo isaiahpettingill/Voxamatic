@@ -168,6 +168,8 @@ impl Asset {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Placement {
+    #[serde(default)]
+    pub info: ObjectInfo,
     #[serde(default, skip_serializing_if = "Transform::identity")]
     pub transform: Transform,
     pub asset: usize,
@@ -177,6 +179,8 @@ pub struct Placement {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Scene {
+    #[serde(default)]
+    pub last_id: i32,
     #[serde(default)]
     pub score: crate::tracker::Score,
     #[serde(default)]
@@ -188,8 +192,57 @@ pub struct Scene {
 pub fn inside(p: Point, n: i32) -> bool {
     p.iter().all(|v| (0..n).contains(v))
 }
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ObjectInfo {
+    pub id: i32,
+    pub name: String,
+    pub group: String,
+    pub locked: bool,
+    pub hidden: bool,
+}
+pub fn name_key(name: &str) -> i32 {
+    name.encode_utf16()
+        .fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32))
+}
 impl Scene {
+    // Legacy scenes used one-based placement order. Reserve explicit IDs first.
+    pub fn ids(&self) -> Result<(Vec<i32>, i32)> {
+        let mut last = self.last_id.max(0);
+        let mut used = std::collections::HashSet::new();
+        for p in &self.objects {
+            let id = p.info.id;
+            ensure!(
+                id >= 0 && (id == 0 || used.insert(id)),
+                "Invalid or repeated object ID {id}"
+            );
+            last = last.max(id);
+        }
+        let mut ids = Vec::with_capacity(self.objects.len());
+        for p in &self.objects {
+            ids.push(if p.info.id == 0 {
+                last = last
+                    .checked_add(1)
+                    .ok_or_else(|| anyhow::anyhow!("Object IDs exhausted"))?;
+                last
+            } else {
+                p.info.id
+            });
+        }
+        ensure!(last < i32::MAX, "Object IDs exhausted");
+        Ok((ids, last))
+    }
+    pub fn assign_ids(&mut self) -> Result<()> {
+        let (ids, last) = self.ids()?;
+        self.last_id = last;
+        for (p, id) in self.objects.iter_mut().zip(ids) {
+            p.info.id = id;
+        }
+        Ok(())
+    }
+
     pub fn compile(&self) -> Result<Vec<Arc<Cells>>> {
+        self.ids()?;
         self.score.validate()?;
         ensure!(!self.assets.is_empty(), "Add an asset");
         let mut budget = 4_000_000usize;
@@ -308,6 +361,7 @@ impl Scene {
             });
         }
         let mut objects = vec![Placement {
+            info: Default::default(),
             transform: Default::default(),
             asset: 0,
             at: [-4, 0, 4],
@@ -317,6 +371,7 @@ impl Scene {
         for x in -4..4 {
             for z in -3..3 {
                 objects.push(Placement {
+                    info: Default::default(),
                     transform: Default::default(),
                     asset: 2,
                     at: [16 * x, -2, 16 * z],
@@ -332,6 +387,7 @@ impl Scene {
             (22, -7, 3, Join::Chunk),
         ] {
             objects.push(Placement {
+                info: Default::default(),
                 transform: Default::default(),
                 asset,
                 at: [x, 0, z],
@@ -340,6 +396,7 @@ impl Scene {
             });
         }
         Self {
+            last_id: 0,
             score: Default::default(),
             assets: vec![bot, crate_box, deck, tower],
             objects,

@@ -53,6 +53,7 @@ pub struct World {
     ccd: CCDSolver,
     pub entities: BTreeMap<i32, Entity>,
     next: i32,
+    pub names: HashMap<i32, i32>,
     sizes: Vec<i32>,
     clips: Vec<Vec<(usize, u32)>>,
     variants: HashMap<(usize, Transform), (Arc<Cells>, Geometry)>,
@@ -134,7 +135,18 @@ impl World {
             w.clips.push(a.frames.clone());
             w.templates.push((c, shape, a.join));
         }
-        for o in &scene.objects {
+        let (ids, last) = scene.ids()?;
+        for (o, id) in scene.objects.iter().zip(ids) {
+            if !o.info.name.is_empty() {
+                ensure!(
+                    w.names
+                        .insert(crate::model::name_key(&o.info.name), id)
+                        .is_none(),
+                    "Object names must be unique. Rename {}",
+                    o.info.name
+                );
+            }
+            w.next = id - 1;
             let id = w.spawn(o.asset, o.at, o.dynamic, Some(o.join));
             ensure!(
                 id != 0 && w.set_transform(id, o.transform),
@@ -142,6 +154,7 @@ impl World {
                 o.asset
             );
         }
+        w.next = last;
         Ok(w)
     }
     pub fn spawn(&mut self, asset: usize, at: Point, dynamic: bool, join: Option<Join>) -> i32 {

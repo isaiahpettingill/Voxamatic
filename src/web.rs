@@ -11,6 +11,12 @@ extern "C" {
     pub fn open();
     #[wasm_bindgen(js_name=downloadVx)]
     pub fn download(bytes: &[u8]);
+    #[wasm_bindgen(js_name=vxSaveDraft)]
+    pub fn save_draft(bytes: &[u8], title: &str, manual: bool);
+    #[wasm_bindgen(js_name=vxDashboard)]
+    pub fn dashboard();
+    #[wasm_bindgen(js_name=vxWarn)]
+    pub fn warn(message: &str);
     #[wasm_bindgen(js_name=vxTouch)]
     fn touch() -> bool;
     #[wasm_bindgen(js_name=vxState)]
@@ -25,6 +31,18 @@ struct Input {
     source: Option<String>,
 }
 thread_local! {static INPUT:RefCell<Input>=RefCell::default();}
+#[wasm_bindgen]
+pub fn load_project(data: &[u8]) -> Result<(), JsValue> {
+    let studio = Studio::read_project(data).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    INPUT.with_borrow_mut(|v| v.cart = Some(studio));
+    Ok(())
+}
+#[wasm_bindgen]
+pub fn new_project(kind: &str) -> Result<(), JsValue> {
+    let studio = Studio::new_template(kind).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    INPUT.with_borrow_mut(|v| v.cart = Some(studio));
+    Ok(())
+}
 #[wasm_bindgen]
 pub fn load_source(text: String) {
     INPUT.with_borrow_mut(|v| v.source = Some(text));
@@ -62,6 +80,7 @@ impl eframe::App for Studio {
         });
         self.set_touch(touch() || ctx.screen_rect().width() < 850.);
         self.ui(ctx);
+        self.autosave(ctx);
         state(self.playing(), self.dirty(), self.tick());
         if self.playing() {
             ctx.request_repaint();

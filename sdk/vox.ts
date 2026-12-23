@@ -60,6 +60,11 @@ export class Body {
 }
 
 export const player = new Body(1);
+export function named(name:string):Body {
+  let key:i32=0;
+  for(let i=0;i<name.length;i++) key=key*31+name.charCodeAt(i);
+  return body(host(37,key,0,0,0,0));
+}
 export function body(id:i32):Body { return new Body(id); }
 export function next(after:i32=0):i32 { return host(13,after,0,0,0,0); }
 export function spawn(model:i32,x:i32,y:i32,z:i32,dynamic:bool=true):Body {

@@ -217,7 +217,10 @@ impl Studio {
             Action::Build => self.status = "Built game.wasm".into(),
             Action::Pack => {
                 self.status = self.export()?;
-                self.saved = self.scene.clone();
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.saved = self.scene.clone();
+                }
             }
         }
         Ok(())
@@ -295,7 +298,6 @@ impl Studio {
     #[cfg(target_arch = "wasm32")]
     pub(super) fn save_source(&mut self) {
         crate::web::download_source(&self.source.text);
-        self.source.saved = self.source.text.clone();
         self.status = "Downloaded main.ts".into();
     }
     pub(super) fn guide(&self, ui: &mut Ui) {

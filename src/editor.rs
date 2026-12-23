@@ -11,6 +11,7 @@ use std::{path::PathBuf, sync::Arc};
 use web_time::Instant;
 
 mod code;
+mod draft;
 mod music;
 mod player;
 use code::{Action, Source};
@@ -98,6 +99,11 @@ pub struct Studio {
     layers: Option<(Arc<Cells>, usize, TextureHandle)>,
     source: Source,
     styled: bool,
+    recovery_pending: bool,
+    #[cfg(target_arch = "wasm32")]
+    recovery_time: Instant,
+    #[cfg(target_arch = "wasm32")]
+    recovery_text: String,
     touch: touch::Touch,
     grid: bool,
     brush: Brush,
@@ -189,7 +195,8 @@ impl Studio {
         s.start()?;
         Ok(s)
     }
-    pub fn from_scene(scene: Scene) -> anyhow::Result<Self> {
+    pub fn from_scene(mut scene: Scene) -> anyhow::Result<Self> {
+        scene.assign_ids()?;
         let cache = scene.compile()?;
         Ok(Self {
             #[cfg(not(target_arch = "wasm32"))]
@@ -197,6 +204,11 @@ impl Studio {
             layers: None,
             source: Source::starter(),
             styled: false,
+            recovery_pending: false,
+            #[cfg(target_arch = "wasm32")]
+            recovery_time: Instant::now(),
+            #[cfg(target_arch = "wasm32")]
+            recovery_text: include_str!("../examples/snake.ts").into(),
             touch: Default::default(),
             grid: true,
             brush: Brush::Paint,
@@ -277,15 +289,7 @@ impl Studio {
     }
     fn save(&mut self) -> bool {
         #[cfg(target_arch = "wasm32")]
-        if self.source.active {
-            self.save_source();
-            return true;
-        }
-        #[cfg(target_arch = "wasm32")]
-        if self.source.available() {
-            self.request(Action::Pack);
-            return true;
-        }
+        return self.save_project();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(p) = &mut self.project {
             if self.source.changed() {
@@ -307,6 +311,7 @@ impl Studio {
                 }
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
         match self.export() {
             Ok(msg) => {
                 self.status = msg;
@@ -415,6 +420,7 @@ impl Studio {
         if let Some(s) = from.pop() {
             to.push(std::mem::replace(&mut self.scene, s));
             self.tracker.stop();
+            self.recovery_pending = true;
             self.last = self.scene.clone();
             self.variants.clear();
             self.cache = self.scene.compile().unwrap();
@@ -428,7 +434,10 @@ impl Studio {
         if self.scene != self.last {
             // Placement drags and metadata edits leave the compiled meshes intact.
             let changed = self.scene.assets != self.last.assets;
-            let result = changed.then(|| self.scene.compile()).transpose();
+            let result = self
+                .scene
+                .assign_ids()
+                .and_then(|_| changed.then(|| self.scene.compile()).transpose());
             match result {
                 Ok(cache) => {
                     if let Some(mut cache) = cache {
@@ -449,13 +458,16 @@ impl Studio {
                     self.editing = down;
                     self.redo.clear();
                     if changed {
+                        self.recovery_pending = true;
                         self.last = self.scene.clone();
                     } else {
+                        self.last.last_id = self.scene.last_id;
                         self.last.objects.clone_from(&self.scene.objects);
                         self.last.camera = self.scene.camera;
                         self.last.score.clone_from(&self.scene.score);
                         self.last.meta.clone_from(&self.scene.meta);
                     }
+                    self.recovery_pending = true;
                     self.status = "Edited".into();
                 }
                 Err(err) => {
@@ -503,6 +515,17 @@ impl Studio {
     }
     fn project_controls(&mut self, ui: &mut Ui) {
         ui.set_width(230.);
+        #[cfg(target_arch = "wasm32")]
+        {
+            if ui.button("Projects and recovery").clicked() {
+                crate::web::dashboard();
+                ui.close_menu();
+            }
+            if ui.button("Export .vxgame").clicked() {
+                self.request(Action::Pack);
+                ui.close_menu();
+            }
+        }
         section(ui, "CARTRIDGE");
         for (name, value) in [
             ("Title", &mut self.scene.meta.title),
@@ -908,7 +931,7 @@ impl Studio {
                 let o = &mut self.scene.objects[i];
                 ui.colored_label(
                     GOLD,
-                    format!("{}   #{}", self.scene.assets[o.asset].name, i + 1),
+                    format!("{}   #{}", self.scene.assets[o.asset].name, o.info.id),
                 );
                 section(ui, "POSITION");
                 coords(ui, &mut o.at);
@@ -932,6 +955,8 @@ impl Studio {
                 ui.horizontal(|ui| {
                     if ui.button("Duplicate").clicked() {
                         let mut copy = self.scene.objects[i].clone();
+                        copy.info.id = 0;
+                        copy.info.name.clear();
                         copy.at[0] = copy.at[0].saturating_add(self.snap);
                         self.selected = Some(self.scene.objects.len());
                         self.scene.objects.push(copy);
@@ -971,7 +996,11 @@ impl Studio {
                             if ui
                                 .selectable_label(
                                     self.selected == Some(i),
-                                    RichText::new(format!("#{:02}  {:?}", i + 1, o.at)).monospace(),
+                                    RichText::new(format!(
+                                        "#{:02} {} {:?}",
+                                        o.info.id, o.info.name, o.at
+                                    ))
+                                    .monospace(),
                                 )
                                 .clicked()
                             {
@@ -1363,6 +1392,7 @@ impl Studio {
                             if response.clicked() {
                                 self.selected = Some(self.scene.objects.len());
                                 self.scene.objects.push(Placement {
+                                    info: Default::default(),
                                     transform: self.stamp_transform,
                                     asset: self.asset,
                                     at,

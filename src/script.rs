@@ -177,6 +177,7 @@ impl State {
                 .copied()
                 .unwrap_or(-1),
             29 => w.effects.trajectory(a, b, c) as i32,
+            37 => w.names.get(&a).copied().unwrap_or(0),
             30 => w.animate(a, b) as i32,
             31 => self.synth.note(a, b, c, d, e),
             33 => self.synth.sample(a, b, c),
