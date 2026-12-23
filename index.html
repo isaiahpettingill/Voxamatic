@@ -17,13 +17,13 @@ a{color:#8ae2d3}main{flex:1;min-height:0;position:relative}canvas{width:100%;hei
 </header>
 <main><canvas id="studio"></canvas></main>
 <script type="module">
-import init,{launch,keys,load_game,load_source} from "./voxamatic.js?v=bfa6191b060a12e3";
+import init,{launch,keys,load_game,load_source} from "./voxamatic.js?v=9905a114863f82f9";
 const canvas=document.querySelector("canvas"), status=document.querySelector("span"), picker=document.querySelector("input"), header=document.querySelector("header");
 window.openVx=()=>picker.click();
 let held=0, playing=false, dirty=false;
 window.compileVx=(source,sdk)=>new Promise((resolve,reject)=>{
   canvas.dataset.build="running";
-  const worker=new Worker("./compiler.js?v=bfa6191b060a12e3",{type:"module"});
+  const worker=new Worker("./compiler.js?v=9905a114863f82f9",{type:"module"});
   const timer=setTimeout(()=>finish(null,"Compiler timed out"),60000);
   function finish(bytes,error){
     canvas.dataset.build=error?"error":"ok";
