@@ -1,13 +1,42 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>Voxamatic Studio</title>
 <style>
 body{margin:0;background:#232735;color:#edeff7;font:15px system-ui;display:flex;flex-direction:column;height:100dvh}
 header{display:flex;padding:8px 14px;gap:16px;align-items:center;flex-wrap:wrap}
 header[hidden]{display:none}
 a{color:#8ae2d3}main{flex:1;min-height:0;position:relative}canvas{width:100%;height:100%;position:absolute}
+body{box-sizing:border-box;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);overflow:hidden;overscroll-behavior:none}
+canvas,#pad{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#pad{display:none;--key:clamp(40px,min(14vw,9dvh),68px);background:#1f2231}
+#pad button{font:bold 17px system-ui;color:#edeff7;border:1px solid #555c7b;background:#393d54;border-radius:14px;padding:0}
+#pad button[aria-label]::after{content:"";display:block;margin:auto;width:15px;height:13px;background:currentColor;clip-path:polygon(50% 0,100% 100%,0 100%)}
+#pad button[aria-label=Left]::after{transform:rotate(-90deg)}
+#pad button[aria-label=Right]::after{transform:rotate(90deg)}
+#pad button[aria-label=Down]::after{transform:rotate(180deg)}
+#pad button.active{background:#61e0c2;color:#1f2231}
+.cluster{display:grid;grid-template:repeat(4,var(--key))/repeat(3,var(--key));gap:2px}
+.cluster button:last-child{grid-column:2}
+.cluster button:nth-child(2){grid-column:2}
+.cluster button:nth-child(3){grid-column:1}
+.cluster button:nth-child(4){grid-column:3}
+.cluster button:first-child{grid-column:1/4}
+#pad .system{display:flex;gap:12px;justify-content:center}
+#pad .system button{width:90px;height:44px;font-size:14px}
+@media (any-pointer:coarse){
+ body.running #pad{display:flex;justify-content:space-between;flex-wrap:wrap;padding:4px}
+ .system{order:-1;width:100%;margin-bottom:6px}
+}
+@media (any-pointer:coarse) and (orientation:landscape){
+ body.running{--rail:min(24vw,200px)}
+ body.running main{margin-inline:var(--rail)}
+ body.running #pad{position:absolute;inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);background:none;pointer-events:none;align-items:center;padding-bottom:46px;--key:min(7vw,17dvh,60px)}
+ .cluster{pointer-events:auto}
+ #pad .system{position:absolute;bottom:2px;left:0;justify-content:space-between;margin:0}
+ #pad .system button{pointer-events:auto;width:var(--rail)}
+}
 </style>
 <header>
 
@@ -16,14 +45,29 @@ a{color:#8ae2d3}main{flex:1;min-height:0;position:relative}canvas{width:100%;hei
 
 </header>
 <main><canvas id="studio"></canvas></main>
+<div id="pad" aria-label="Game controls">
+ <div class="cluster">
+  <button data-bit="8">L1</button><button data-bit="0" aria-label="Up"></button>
+  <button data-bit="1" aria-label="Left"></button><button data-bit="3" aria-label="Right"></button>
+  <button data-bit="2" aria-label="Down"></button>
+ </div>
+ <div class="system"><button data-bit="11">Select</button><button data-bit="10">Start</button></div>
+ <div class="cluster">
+  <button data-bit="9">R1</button><button data-bit="4">X</button>
+  <button data-bit="5">Y</button><button data-bit="7">B</button>
+  <button data-bit="6">A</button>
+ </div>
+</div>
 <script type="module">
-import init,{launch,keys,load_game,load_source} from "./voxamatic.js?v=9905a114863f82f9";
+import init,{launch,keys,load_game,load_source} from "./voxamatic.js?v=fb2ccde5083c92ee";
 const canvas=document.querySelector("canvas"), status=document.querySelector("span"), picker=document.querySelector("input"), header=document.querySelector("header");
+const coarse=matchMedia("(any-pointer:coarse)");
+window.vxTouch=()=>coarse.matches;
 window.openVx=()=>picker.click();
 let held=0, playing=false, dirty=false;
 window.compileVx=(source,sdk)=>new Promise((resolve,reject)=>{
   canvas.dataset.build="running";
-  const worker=new Worker("./compiler.js?v=9905a114863f82f9",{type:"module"});
+  const worker=new Worker("./compiler.js?v=fb2ccde5083c92ee",{type:"module"});
   const timer=setTimeout(()=>finish(null,"Compiler timed out"),60000);
   function finish(bytes,error){
     canvas.dataset.build=error?"error":"ok";
@@ -45,12 +89,51 @@ function download(bytes,name,type){
   setTimeout(()=>URL.revokeObjectURL(link.href),5000);
 };
 window.vxState=(active,changed,tick)=>{
+  if(playing!==active){
+    document.body.classList.toggle("running",active);
+    if(!active)resetInput();
+  }
   playing=active;dirty=changed;canvas.dataset.dirty=String(changed);
   canvas.dataset.ready="true";canvas.dataset.playing=String(active);canvas.dataset.tick=String(tick);
 };
 const codes=["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","ShiftLeft","Space","Enter","AltRight"];
+const pad=document.querySelector("#pad"), fingers=new Map();
+function send(stop=false){
+  let mask=held;
+  for(const bit of fingers.values())mask|=bit;
+  for(const button of pad.querySelectorAll("button"))
+    button.classList.toggle("active",!!(mask & (1<<button.dataset.bit)));
+  keys(mask,stop);
+}
+function resetInput(){held=0;fingers.clear();send()}
+function move(e){
+  if(!fingers.has(e.pointerId))return;
+  const button=document.elementFromPoint(e.clientX,e.clientY)?.closest("[data-bit]");
+  fingers.set(e.pointerId,button ? 1<<button.dataset.bit : 0);
+  send();
+}
+// eframe also listens for touch events on document. Keep gamepad touches out of the camera.
+for(const type of ["touchstart","touchmove","touchend","touchcancel"])
+  pad.addEventListener(type,e=>e.stopPropagation());
+pad.onpointerdown=e=>{
+  e.preventDefault();
+  pad.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId,0);
+  move(e);
+};
+pad.onpointermove=move;
+pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{
+  if(fingers.delete(e.pointerId))send();
+};
 try{
   await init();await launch(canvas);
+  // Some browsers report CSS units in devicePixelContentBoxSize.
+  new ResizeObserver(([{contentRect:r}])=>{
+    const w=Math.round(r.width*devicePixelRatio), h=Math.round(r.height*devicePixelRatio);
+    if(w && h && (Math.abs(canvas.width-w)>1 || Math.abs(canvas.height-h)>1)){
+      canvas.width=w;canvas.height=h;
+    }
+  }).observe(canvas);
   header.hidden=true;
   picker.onchange=async()=>{
     const f=picker.files[0];picker.value="";
@@ -73,9 +156,11 @@ try{
       if(playing && document.activeElement===canvas)e.preventDefault();
       held=event==="keydown"?held|(1<<i):held&~(1<<i);
     }
-    keys(held,e.code==="Escape"&&event==="keydown");
+    send(e.code==="Escape"&&event==="keydown");
   },true);
-  window.addEventListener("blur",()=>keys(held=0,false));
+  window.addEventListener("blur",resetInput);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)resetInput()});
+  window.addEventListener("resize",resetInput);
   window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
 }catch(e){status.textContent="Studio failed to start. "+e;console.error(e)}
 </script>
