@@ -1,6 +1,6 @@
 // Snake • edit these values to change the pace.
 import { Body, body, spawn, view, voice, music, tone, text, voxel, random, held, pressed,
-         UP, LEFT, DOWN, RIGHT, R1, START, A } from "./vox";
+         UP, LEFT, DOWN, RIGHT, L1, R1, SELECT, START, A } from "./vox";
 
 const STEP = 14, BOOST = 6, GOLD_TIME = 240;
 const WIDTH = 16, CELLS = WIDTH * 10;
@@ -19,8 +19,17 @@ let burst = 0, origin = 0, gain = 0;
 function x(cell: i32): i32 { return (cell % WIDTH - 8) * 8; }
 function z(cell: i32): i32 { return (cell / WIDTH - 5) * 8; }
 
+let rotation = 0;
+let isometric = false;
+function setCamera(): void {
+  // The long edge needs more vertical space after a quarter turn.
+  const yaw = 90 * rotation;
+  if (isometric) view(yaw + 45, 35, 370);
+  else view(yaw, 60, (rotation & 1) ? 275 : 440);
+}
+
 export function init(): void {
-  view(45, 35, 370);
+  setCamera();
   reset();
 }
 
@@ -58,8 +67,15 @@ function steer(d: i32): void {
 }
 
 export function input(): void {
+  // Rotate the board, leaving the snake and queued turns in world coordinates.
+  if (pressed(L1 | R1 | SELECT)) {
+    if (pressed(L1)) rotation = (rotation + 3) & 3;
+    if (pressed(R1)) rotation = (rotation + 1) & 3;
+    if (pressed(SELECT)) isometric = !isometric;
+    setCamera();
+  }
   if (state >= CRASH) {
-    if (pressed(START | R1 | A)) reset();
+    if (pressed(START | A)) reset();
     return;
   }
   if (pressed(START)) {
@@ -67,10 +83,10 @@ export function input(): void {
     else if (state == PAUSE) { state = RUN; music(0); }
     return;
   }
-  if (pressed(UP)) steer(NORTH);
-  if (pressed(LEFT)) steer(WEST);
-  if (pressed(DOWN)) steer(SOUTH);
-  if (pressed(RIGHT)) steer(EAST);
+  if (pressed(UP)) steer((NORTH - rotation) & 3);
+  if (pressed(LEFT)) steer((WEST - rotation) & 3);
+  if (pressed(DOWN)) steer((SOUTH - rotation) & 3);
+  if (pressed(RIGHT)) steer((EAST - rotation) & 3);
 }
 
 // Pick an empty cell in one pass, even when only one space is left.
@@ -93,7 +109,7 @@ function scatter(): void {
 function eat(): void {
   combo = chain > 0 ? min(5, combo + 1) : 1;
   chain = 180;
-  gain = (gold ? 50 : 10) * combo * (held(R1) ? 2 : 1);
+  gain = (gold ? 50 : 10) * combo * (held(A) ? 2 : 1);
   tone(gold ? 988 : 440 + combo * 55, 9);
   score += gain;
   best = max(best, score);
@@ -130,7 +146,7 @@ function advance(): void {
     }
   }
   if (clock == 0) {
-    duration = held(R1) ? BOOST : max(8, STEP - (snake.length - 4) / 3);
+    duration = held(A) ? BOOST : max(8, STEP - (snake.length - 4) / 3);
     snake[0].face(dir);
   }
   const distance = (8 * ++clock + duration / 2) / duration;
@@ -196,13 +212,13 @@ export function update(): void {
     text("+", 375, 9, GOLD);
     numberAt(gain, 402, 9, GOLD);
   }
-  if (state == READY) text("MOVE TO START    EAT FRUIT    AVOID YOUR TAIL", 117, 388, WHITE);
-  else if (state == PAUSE) text("PAUSED    START TO RESUME", 207, 388, GOLD);
+  if (state == READY) text("MOVE TO START    L1 R1 ROTATE    A BOOST    SELECT VIEW", 72, 388, WHITE);
+  else if (state == PAUSE) text("PAUSED    START TO RESUME    L1 R1 ROTATE    SELECT VIEW", 68, 388, GOLD);
   else if (state >= CRASH) {
     text(state == WIN ? "BOARD CLEAR!" : "CRASH!", 146, 388, state == WIN ? GREEN : RED);
-    text("R1 TO PLAY AGAIN", 302, 388, WHITE);
+    text("A OR START TO RETRY", 302, 388, WHITE);
   } else {
-    text(held(R1) ? "BOOST x2" : "R1 BOOST x2", 30, 388, held(R1) ? GREEN : WHITE);
+    text(held(A) ? "BOOST x2" : "A BOOST x2", 30, 388, held(A) ? GREEN : WHITE);
     if (gold) {
       text("GOLD x5   s", 188, 388, GOLD);
       numberAt((gold + 59) / 60, 269, 388, GOLD);
@@ -213,6 +229,6 @@ export function update(): void {
       numberAt(tenths / 10, 383, 388, GREEN);
       numberAt(tenths % 10, 401, 388, GREEN);
     }
-    text("ENTER: PAUSE", 498, 388, WHITE);
+    text("START PAUSE", 498, 388, WHITE);
   }
 }

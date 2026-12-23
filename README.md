@@ -4,17 +4,19 @@ A Rust voxel studio and game runtime. [Open Studio on GitHub Pages](https://isai
 
 ## Play Snake
 
-Press **F8**, then **D** to take the first cherry. Use **WASD** to steer. Each bite grows your snake. Keep clear of the rim and your tail. Fill all 160 squares to win.
+Press **F8**, then **D** to take the first cherry. Use **WASD** or the **arrow keys** to steer. The board starts aligned with the screen. Steering follows the screen when you rotate the board. Each bite grows your snake. Keep clear of the rim and your tail. Fill all 160 squares to win.
 
-- Hold **Space** to sprint. A bite at sprint speed scores double.
+- Tap **Left Shift** (L1) to rotate the board 90° counterclockwise or **Space** (R1) to rotate clockwise. You can rotate while paused.
+- Press **Right Alt** (Select) to toggle the isometric view.
+- Hold **K** (A button) to sprint. A bite at sprint speed scores double.
 - Eat again within three seconds to build a multiplier up to 5×. Every third fruit starts gold for four seconds and is worth five times as much.
-- Press **Enter** to pause or resume. After a crash, press **Space** and choose a direction to retry. The best score lasts until you leave Play with **Esc**.
+- Press **Enter** to pause or resume. After a crash, press **K** or **Enter** and choose a direction to retry. The best score lasts until you leave Play with **Esc**.
 
 The [starter script](examples/snake.ts) uses the first four placements for the snake and the fifth for the fruit. Edit their models in **Voxels**. Change STEP, BOOST, and GOLD_TIME in **Code** to tune the game. The C and Rust templates still use the Pier physics scene.
 
 | Controller | Keyboard | Mask |
 |---|---|---|
-| Up, Left, Down, Right | W, A, S, D | 1, 2, 4, 8 |
+| Up, Left, Down, Right | W, A, S, D or arrow keys | 1, 2, 4, 8 |
 | X, Y, A, B | I, J, K, L | 16, 32, 64, 128 |
 | L1, R1 | Left Shift, Space | 256, 512 |
 | Start, Select | Enter, Right Alt | 1024, 2048 |
@@ -23,7 +25,7 @@ The engine reads physical keys. The browser or OS can intercept reserved shortcu
 
 ## Studio on a phone or tablet
 
-Open Studio in a browser. Tap **Play**, then tap the right arrow to start Snake. Hold **R1** with your other thumb to sprint. Slide between arrows to turn. Tap **Start** to pause or resume and **Stop** to return to the editor. Rotate the phone to put the controls beside the game.
+Open Studio in a browser. Tap **Play**, then tap the right arrow to start Snake. Hold **A** with your other thumb to sprint. Slide between arrows to turn. Tap **L1** or **R1** to rotate the board. Tap **Select** for the isometric view. Tap **Start** to pause or resume and **Stop** to return to the editor. Rotate the phone to put the controls beside the game.
 
 - **World** — Tap **Assets** and choose a model. Tap the grid to place it. Use **Grid** to set the height, change the snap distance, or stack on a surface. To change an existing object, tap **Select**, tap the object, then open **Details** to turn, flip, or edit it.
 - **Camera** — Choose **Orbit** and drag to rotate. In World, use **Pan** to move the view. Pinch to zoom or use the zoom buttons. **Fit** restores the original view.
