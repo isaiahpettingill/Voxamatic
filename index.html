@@ -85,8 +85,8 @@ body.noPad main{margin-inline:0}
  </div>
 </div>
 <script type="module">
-import {installProjects} from "./projects.js?v=c960f02b17dab70e";
-import init,{launch,keys,load_game,load_source,load_asset,load_project,new_project} from "./voxamatic.js?v=c960f02b17dab70e";
+import {installProjects} from "./projects.js?v=4f63763fc13f08f9";
+import init,{launch,keys,load_game,load_source,load_asset,load_project,new_project} from "./voxamatic.js?v=4f63763fc13f08f9";
 const canvas=document.querySelector("canvas"), status=document.querySelector("span"), picker=document.querySelector("input"), header=document.querySelector("header");
 const coarse=matchMedia("(any-pointer:coarse)");
 window.vxTouch=()=>coarse.matches;
@@ -96,7 +96,7 @@ const discard=()=>!dirty||confirm("Discard unsaved changes?");
 const switchProject=installProjects({new_project,load_project,download,discard,canvas});
 window.compileVx=(source,sdk)=>new Promise((resolve,reject)=>{
   canvas.dataset.build="running";
-  const worker=new Worker("./compiler.js?v=c960f02b17dab70e",{type:"module"});
+  const worker=new Worker("./compiler.js?v=4f63763fc13f08f9",{type:"module"});
   const timer=setTimeout(()=>finish(null,"Compiler timed out"),60000);
   function finish(bytes,error){
     canvas.dataset.build=error?"error":"ok";
@@ -126,10 +126,11 @@ window.vxState=(active,changed,tick)=>{
   playing=active;dirty=changed;canvas.dataset.dirty=String(changed);
   canvas.dataset.ready="true";canvas.dataset.playing=String(active);canvas.dataset.tick=String(tick);
 };
-const codes=["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","ShiftLeft","Space","Enter","AltRight"];
+const codes=["KeyW","KeyA","KeyS","KeyD","KeyI","KeyJ","KeyK","KeyL","ShiftLeft","Space","Enter","AltRight",
+             "ArrowUp","ArrowLeft","ArrowDown","ArrowRight"];
 const pad=document.querySelector("#pad"), fingers=new Map();
 function send(stop=false){
-  let mask=held|physical;
+  let mask=(held&0xfff)|(held>>12)|physical;
   for(const bit of fingers.values())mask|=bit;
   for(const button of pad.querySelectorAll("button"))
     button.classList.toggle("active",!!(mask & (1<<button.dataset.bit)));

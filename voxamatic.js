@@ -3195,7 +3195,7 @@ async function __wbg_init_once(module_or_path) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = new URL('voxamatic_bg.wasm?v=c960f02b17dab70e', import.meta.url);
+        module_or_path = new URL('voxamatic_bg.wasm?v=4f63763fc13f08f9', import.meta.url);
     }
     const imports = __wbg_get_imports();
 
